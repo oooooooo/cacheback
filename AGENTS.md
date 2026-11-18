@@ -23,7 +23,7 @@ Hard rules:
 ./cacheback -m 500                      # size threshold for the cache list (MB)
 ./cacheback -q                          # skip "largest directories" scan (faster)
 ./cacheback -p ~/src                    # also scan project trees (node_modules, target, .venv, ...); repeatable
-./cacheback -h                          # help (printed from the header comment, lines 2-19)
+./cacheback -h                          # help (printed from the leading header comment)
 CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on a Mac)
 ```
 
@@ -80,6 +80,10 @@ How "current" is detected:
 - Use `DU`/`DF`/`LS` wrappers (`command du` etc.): the author's interactive shell aliases
   `du`→`dust`, `df`→`duf`, `ls`→colored ls. Aliases do not apply to scripts, but keep the
   wrappers for safety.
+- Colors: only when stdout is a TTY and `NO_COLOR` is unset. Print sizes with
+  `hsize KB [WIDTH]` (pads, then colors: >= 1G red, >= 100M yellow, else green),
+  suggested commands with `cmd`, section headers with `hdr`. Never put color codes inside
+  `%Ns` padding (escape codes break alignment) — pad first, as `hsize` does.
 - Display paths via `short()` (uses `$TILDE` variable; bash 5 may tilde-expand a literal
   `~` in `${var/pat/~}`). Hints use full quoted paths because `"~/..."` does not expand.
 - BSD vs GNU: stick to `du -sk`, `df -Pk`, `find -print0 | xargs -0`, `paste -sd' ' -`.
@@ -109,5 +113,9 @@ Not yet verified on a real WSL/Ubuntu machine — do that before publishing.
       (`xcrun simctl runtime list`), .NET SDKs (`dotnet --list-sdks`), Docker buildx
       builders (`docker buildx du`), `$TMPDIR` / `DARWIN_USER_CACHE_DIR` on macOS,
       Gradle `jdks/`.
+- [ ] Adopt targets from similar tools (Mole, mac-cleanup, BleachBit, kondo, npkill, DevCleaner):
+      see [`docs/candidates.md`](docs/candidates.md). Start with its section 0
+      (`CACHEDIR.TAG` detection, marker-file gating for `-p`); tick items there as they land.
+      Respect its "Risky" notes — e.g. never list `~/.claude/projects` as deletable.
 - Known non-goals: Claude desktop app data (`~/Library/Application Support/Claude/vm_bundles`)
   is intentionally not listed as deletable (re-downloaded by the app).

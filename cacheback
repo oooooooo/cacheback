@@ -14,12 +14,14 @@
 #   cacheback -p ~/src          also scan project trees for node_modules, target, .next, .venv, ...
 #                               (-p can be given more than once)
 #
+# Colors are used when stdout is a terminal; set NO_COLOR=1 to disable them.
+#
 # Works with macOS's bash 3.2 and GNU/Linux bash 4+/5+. Set CB_OS=mac|linux to force a branch.
 
 MIN_MB=100
 QUICK=0
 PROJECT_DIRS=()
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR>1 && !/^#/{exit} NR>1' "$0" | sed 's/^# \{0,1\}//'; }
 while getopts "m:qp:h" o; do
   case $o in
     m) MIN_MB=$OPTARG ;;
@@ -56,6 +58,22 @@ LS() { command ls "$@"; }
 human() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if (k>=1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
 sizekb() { DU -sk "$1" 2>/dev/null | tail -1 | awk '{print $1}'; }
 short()  { local p=$1; echo "${p/#$H/$TILDE}"; }
+
+# --- Colors (only on a terminal; honors NO_COLOR) ----------------------------
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+  C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_GRN=$'\033[32m'; C_CYN=$'\033[36m'
+  C_BLD=$'\033[1m';  C_DIM=$'\033[2m';  C_RST=$'\033[0m'
+else
+  C_RED=; C_YEL=; C_GRN=; C_CYN=; C_BLD=; C_DIM=; C_RST=
+fi
+# hsize KB [WIDTH]: right-aligned size, colored by magnitude (>= 1G red, >= 100M yellow).
+hsize() {
+  local s c=$C_GRN; printf -v s "%${2:-8}s" "$(human "$1")"
+  if [ "$1" -ge 1048576 ]; then c=$C_RED; elif [ "$1" -ge 102400 ]; then c=$C_YEL; fi
+  printf '%s%s%s' "$c" "$s" "$C_RST"
+}
+cmd() { printf '%s%s%s' "$C_CYN" "$1" "$C_RST"; }        # suggested command
+hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }      # section header
 
 # --- Known cache locations: path | description | cleanup ---------------------
 COMMON=$(cat <<EOF
@@ -190,7 +208,7 @@ DF -Pk "$H" | tail -1 | awk '{printf "Disk: %.1fG used / %.1fG free (%s used)\n"
 
 # ============================================================================
 echo
-echo "=== Known caches (>= ${MIN_MB} MB) ==="
+hdr "=== Known caches (>= ${MIN_MB} MB) ==="
 TOTAL=0
 RES=""
 while IFS='|' read -r p desc how; do
@@ -202,24 +220,24 @@ while IFS='|' read -r p desc how; do
   case "$p" in "$L/Caches"/*|"$C"/*|"$H/.vscode-server"/*) ;; *) TOTAL=$((TOTAL + kb)) ;; esac
 done <<< "$TARGETS"
 printf "%s" "$RES" | sort -t'|' -k1,1nr | while IFS='|' read -r kb p desc how; do
-  printf "%8s  %-55s %s\n          -> %s\n" "$(human "$kb")" "$p" "$desc" "$how"
+  printf "%s  %-55s %s\n          -> %s\n" "$(hsize "$kb")" "$p" "$desc" "$(cmd "$how")"
 done
-echo "  Total (approx.): $(human $TOTAL)"
+echo "  ${C_BLD}Total (approx.):${C_RST} $(hsize $TOTAL 0)"
 
 for d in "${BREAKDOWN[@]}"; do
   [ -d "$d" ] || continue
   echo
-  echo "=== Breakdown of $(short "$d") (top 15) ==="
+  hdr "=== Breakdown of $(short "$d") (top 15) ==="
   DU -sk "$d"/* "$d"/.[!.]* 2>/dev/null | sort -nr | head -15 | while read -r kb p; do
-    [ "$kb" -ge "$MIN_KB" ] && printf "%8s  %s\n" "$(human "$kb")" "$(short "$p")"
+    [ "$kb" -ge "$MIN_KB" ] && printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"
   done
 done
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   echo
-  echo "=== Docker (docker system df) ==="
+  hdr "=== Docker (docker system df) ==="
   docker system df 2>/dev/null | sed 's/^/  /'
-  echo "  -> docker system prune (add -a --volumes to also remove unused images/volumes)"
+  echo "  -> $(cmd "docker system prune") (add -a --volumes to also remove unused images/volumes)"
 fi
 
 # ============================================================================
@@ -246,7 +264,7 @@ resolve_keep() { # names spec dir filter -> newline-separated keep list
 old_versions() {
   local label=$1 dir=$2 spec=$3 hint=$4 level=$5 filter=${6:-.}
   [ -d "$dir" ] || return 0
-  local names keep n p q kb h line out="" cnt=0 tot=0
+  local names keep n p q kb h lv line out="" cnt=0 tot=0
   names=$(LS -1 "$dir" 2>/dev/null | grep -Ev '^(current|default|latest|stable)$' | grep -E -- "$filter")
   [ -n "$names" ] || return 0
   # Only keep names that actually exist in DIR (drops noise such as unresolved aliases).
@@ -256,7 +274,8 @@ old_versions() {
     printf '%s\n' "$keep" | grep -Fxq -- "$n" && continue
     p="$dir/$n"; kb=$(sizekb "$p"); kb=${kb:-0}
     q="\"$p\""; h=${hint//@P@/$q}; h=${h//@N@/$n}
-    printf -v line "    %-8s %7s  %s\n             -> %s\n" "[$level]" "$(human "$kb")" "$(short "$p")" "$h"
+    lv=$C_YEL; [ "$level" = old ] && lv=$C_DIM
+    printf -v line "    %s%-8s%s %s  %s\n             -> %s\n" "$lv" "[$level]" "$C_RST" "$(hsize "$kb" 7)" "$(short "$p")" "$(cmd "$h")"
     out+=$line; cnt=$((cnt + 1)); tot=$((tot + kb))
   done <<< "$names"
   [ $cnt -gt 0 ] || return 0
@@ -284,7 +303,7 @@ link_target() { [ -L "$1" ] && readlink "$1"; }
 running() { ps axo command= 2>/dev/null | grep -o -- "$1/[^/ ]*" | sed "s|^$1/||" | sort -u | paste -sd' ' -; }
 
 echo
-echo "=== Old versions (any size) ==="
+hdr "=== Old versions (any size) ==="
 
 # Claude Code — keep the version(s) the launcher points to and any that are running.
 CL_KEEP=""
@@ -309,7 +328,7 @@ if command -v mise >/dev/null 2>&1; then
   if [ -n "$MP" ]; then
     echo "  mise (mise prune --dry-run):"
     printf '%s\n' "$MP" | sed 's/^/    [old]    /'
-    echo "             -> mise prune"
+    echo "             -> $(cmd "mise prune")"
   fi
 fi
 
@@ -406,36 +425,36 @@ if [ "$OS" = mac ]; then
   # Unavailable simulators
   if [ -d "$L/Developer/CoreSimulator/Devices" ] && xcode-select -p >/dev/null 2>&1; then
     n=$(xcrun simctl list devices unavailable 2>/dev/null | grep -c '(unavailable')
-    [ "$n" -gt 0 ] && printf "  Simulators: %s unavailable devices\n             -> xcrun simctl delete unavailable (runtimes: Xcode > Settings > Components)\n" "$n"
+    [ "$n" -gt 0 ] && printf "  Simulators: %s unavailable devices\n             -> %s (runtimes: Xcode > Settings > Components)\n" "$n" "$(cmd "xcrun simctl delete unavailable")"
   fi
 fi
 
 # Homebrew
 if command -v brew >/dev/null 2>&1; then
   n=$(brew cleanup -n 2>/dev/null | grep -c '^Would remove')
-  [ "$n" -gt 0 ] && printf "  Homebrew: %s outdated downloads/kegs\n             -> brew cleanup -n (preview), brew cleanup\n" "$n"
+  [ "$n" -gt 0 ] && printf "  Homebrew: %s outdated downloads/kegs\n             -> %s (preview), %s\n" "$n" "$(cmd "brew cleanup -n")" "$(cmd "brew cleanup")"
   a=$(brew autoremove -n 2>/dev/null | sed -n 's/.*Would autoremove \([0-9]*\).*/\1/p')
-  [ -n "$a" ] && [ "$a" -gt 0 ] && printf "  Homebrew: %s unneeded dependencies\n             -> brew autoremove\n" "$a"
+  [ -n "$a" ] && [ "$a" -gt 0 ] && printf "  Homebrew: %s unneeded dependencies\n             -> %s\n" "$a" "$(cmd "brew autoremove")"
 fi
 
 if [ "$OS" = linux ]; then
   if command -v snap >/dev/null 2>&1; then
     snap list --all 2>/dev/null | awk '/disabled/{print $1, $3}' | while read -r sn rev; do
-      printf "    %-8s snap %s rev %s\n             -> sudo snap remove %s --revision=%s\n" "[old]" "$sn" "$rev" "$sn" "$rev"
+      printf "    %s%-8s%s snap %s rev %s\n             -> %s\n" "$C_DIM" "[old]" "$C_RST" "$sn" "$rev" "$(cmd "sudo snap remove $sn --revision=$rev")"
     done
   fi
   if command -v apt-get >/dev/null 2>&1; then
     n=$(apt-get -s autoremove 2>/dev/null | grep -c '^Remv')
-    [ "$n" -gt 0 ] && printf "  apt: %s packages no longer needed (old kernels, deps)\n             -> sudo apt autoremove\n" "$n"
+    [ "$n" -gt 0 ] && printf "  apt: %s packages no longer needed (old kernels, deps)\n             -> %s\n" "$n" "$(cmd "sudo apt autoremove")"
   fi
 fi
 
-echo "  Old versions total: $OLD_COUNT items, $(human $OLD_TOTAL) (excluding Homebrew/mise/apt/snap)"
+echo "  ${C_BLD}Old versions total:${C_RST} $OLD_COUNT items, $(hsize $OLD_TOTAL 0) (excluding Homebrew/mise/apt/snap)"
 
 # ============================================================================
 if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   echo
-  echo "=== Regenerable build outputs in project trees (top 30) ==="
+  hdr "=== Regenerable build outputs in project trees (top 30) ==="
   for root in "${PROJECT_DIRS[@]}"; do
     root=${root/#\~/$H}
     [ -d "$root" ] || { echo "  (not found: $root)"; continue; }
@@ -451,7 +470,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
       Pods)         how="rm -rf, then pod install" ;;
       *)            how="rm -rf (regenerated on next build)" ;;
     esac
-    printf "%8s  %s\n          -> %s\n" "$(human "$kb")" "$(short "$p")" "$how"
+    printf "%s  %s\n          -> %s\n" "$(hsize "$kb")" "$(short "$p")" "$(cmd "$how")"
   done
 fi
 
@@ -459,16 +478,16 @@ fi
 if [ "$QUICK" -eq 0 ]; then
   echo
   if [ "$OS" = mac ]; then
-    echo "=== Largest directories in ~/Library (depth 2, top 20) ==="
+    hdr "=== Largest directories in ~/Library (depth 2, top 20) ==="
     find "$L" -mindepth 2 -maxdepth 2 -type d -print0 2>/dev/null | xargs -0 du -sk 2>/dev/null
   else
-    echo "=== Largest directories in ~/.local/share and ~/.config (top 20) ==="
+    hdr "=== Largest directories in ~/.local/share and ~/.config (top 20) ==="
     DU -sk "$H"/.local/share/* "$H"/.config/* 2>/dev/null
-  fi | sort -nr | head -20 | while read -r kb p; do printf "%8s  %s\n" "$(human "$kb")" "$(short "$p")"; done
+  fi | sort -nr | head -20 | while read -r kb p; do printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"; done
   echo
-  echo "=== Largest dot-directories in ~ (top 20) ==="
+  hdr "=== Largest dot-directories in ~ (top 20) ==="
   DU -sk "$H"/.[!.]* 2>/dev/null | sort -nr | head -20 | while read -r kb p; do
-    printf "%8s  %s\n" "$(human "$kb")" "$(short "$p")"
+    printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"
   done
 fi
 
