@@ -3,6 +3,7 @@
 #
 # READ-ONLY: this script never deletes anything. It prints what it finds, sorted by
 # size, with a suggested cleanup command for each item. Review before running them.
+# To pick items and delete them interactively, use the companion script cacheback-clean.
 #
 #   [old]     superseded version; the current/active one is detected and kept
 #   [review]  probably unused, but projects or devices may still need it — check first
@@ -13,6 +14,7 @@
 #   cacheback -q                quick: skip the "largest directories" scan
 #   cacheback -p ~/src          also scan project trees for node_modules, target, .next, .venv, ...
 #                               (-p can be given more than once)
+#   cacheback -t                machine-readable list of deletable items (used by cacheback-clean)
 #
 # Colors are used when stdout is a terminal; set NO_COLOR=1 to disable them.
 #
@@ -20,13 +22,15 @@
 
 MIN_MB=100
 QUICK=0
+TSV=0
 PROJECT_DIRS=()
 usage() { awk 'NR>1 && !/^#/{exit} NR>1' "$0" | sed 's/^# \{0,1\}//'; }
-while getopts "m:qp:h" o; do
+while getopts "m:qp:th" o; do
   case $o in
     m) MIN_MB=$OPTARG ;;
     q) QUICK=1 ;;
     p) PROJECT_DIRS+=("$OPTARG") ;;
+    t) TSV=1; QUICK=1 ;;
     h) usage; exit 0 ;;
     *) usage; exit 1 ;;
   esac
@@ -74,6 +78,30 @@ hsize() {
 }
 cmd() { printf '%s%s%s' "$C_CYN" "$1" "$C_RST"; }        # suggested command
 hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }      # section header
+
+# --- Machine-readable mode (-t), consumed by cacheback-clean -----------------
+# Normal output is discarded; one record per deletable item goes to stdout:
+#   KB <TAB> LEVEL <TAB> KIND <TAB> TARGET <TAB> LABEL
+#   LEVEL: cache | old | review | project
+#   KIND:  rm  = delete the path TARGET;  rmc = delete the contents of TARGET;
+#          cmd = run the shell command TARGET (KB 0 = size unknown)
+# Only items with a mechanical cleanup are emitted; "quit the app first" style hints are not.
+if [ "$TSV" -eq 1 ]; then exec 3>&1 >/dev/null; C_RED=; C_YEL=; C_GRN=; C_CYN=; C_BLD=; C_DIM=; C_RST=; fi
+emit() { [ "$TSV" -eq 1 ] && printf '%s\t%s\t%s\t%s\t%s\n' "$@" >&3; return 0; }
+# Commands from the target lists that are safe to run as-is (user-level, no sudo).
+cache_emit() { # kb path desc hint
+  local sp; sp=$(short "$2")
+  case $4 in
+    "rm -rf $sp"|"rm -rf $sp "*) emit "$1" cache rm "$2" "$sp - $3" ;;
+    "rm -rf $sp/*")             emit "$1" cache rmc "$2" "$sp/* - $3" ;;
+    "npm cache clean --force"|"yarn cache clean"|"pnpm store prune"|"bun pm cache rm"|\
+    "uv cache clean"|"python -m pip cache purge"|"ccache --clear"|"go clean -modcache"|\
+    "go clean -cache"|"dotnet nuget locals all --clear"|"composer clear-cache"|\
+    "pod cache clean --all"|"gem cleanup"|"brew cleanup --prune=all"|"trivy clean --all"|\
+    "vagrant box prune"|"docker buildx prune")
+                                emit "$1" cache cmd "$4" "$sp - $3: $4" ;;
+  esac
+}
 
 # --- Known cache locations: path | description | cleanup ---------------------
 COMMON=$(cat <<EOF
@@ -215,6 +243,7 @@ while IFS='|' read -r p desc how; do
   [ -n "$p" ] && [ -e "$p" ] || continue
   kb=$(sizekb "$p"); kb=${kb:-0}
   [ "$kb" -ge "$MIN_KB" ] || continue
+  cache_emit "$kb" "$p" "$desc" "$how"
   RES+="$kb|$(short "$p")|$desc|$how"$'\n'
   # Children of a listed parent are already included in the parent's size.
   case "$p" in "$L/Caches"/*|"$C"/*|"$H/.vscode-server"/*) ;; *) TOTAL=$((TOTAL + kb)) ;; esac
@@ -277,6 +306,15 @@ old_versions() {
     lv=$C_YEL; [ "$level" = old ] && lv=$C_DIM
     printf -v line "    %s%-8s%s %s  %s\n             -> %s\n" "$lv" "[$level]" "$C_RST" "$(hsize "$kb" 7)" "$(short "$p")" "$(cmd "$h")"
     out+=$line; cnt=$((cnt + 1)); tot=$((tot + kb))
+    if [ "$TSV" -eq 1 ]; then
+      case $hint in
+        # nvm and sdk are shell functions (not runnable from a script); their versions are plain dirs.
+        "rm -f @P@"|"rm -rf @P@"|"nvm uninstall @N@"|"sdk uninstall "*)
+          emit "$kb" "$level" rm "$p" "$(short "$p") - $label" ;;
+        *) h=${hint//@P@/$(printf %q "$p")}; h=${h//@N@/$(printf %q "$n")}
+          emit "$kb" "$level" cmd "$h" "$(short "$p") - $label: $h" ;;
+      esac
+    fi
   done <<< "$names"
   [ $cnt -gt 0 ] || return 0
   printf "  %s — keeping: %s\n%s" "$label" "$(printf '%s\n' "$keep" | paste -sd' ' -)" "$out"
@@ -329,6 +367,7 @@ if command -v mise >/dev/null 2>&1; then
     echo "  mise (mise prune --dry-run):"
     printf '%s\n' "$MP" | sed 's/^/    [old]    /'
     echo "             -> $(cmd "mise prune")"
+    emit 0 old cmd "mise prune" "mise: $(printf '%s\n' "$MP" | wc -l | tr -d ' ') unused tool versions (mise prune)"
   fi
 fi
 
@@ -425,6 +464,7 @@ if [ "$OS" = mac ]; then
   # Unavailable simulators
   if [ -d "$L/Developer/CoreSimulator/Devices" ] && xcode-select -p >/dev/null 2>&1; then
     n=$(xcrun simctl list devices unavailable 2>/dev/null | grep -c '(unavailable')
+    [ "$n" -gt 0 ] && emit 0 old cmd "xcrun simctl delete unavailable" "Simulators: $n unavailable devices (xcrun simctl delete unavailable)"
     [ "$n" -gt 0 ] && printf "  Simulators: %s unavailable devices\n             -> %s (runtimes: Xcode > Settings > Components)\n" "$n" "$(cmd "xcrun simctl delete unavailable")"
   fi
 fi
@@ -432,8 +472,10 @@ fi
 # Homebrew
 if command -v brew >/dev/null 2>&1; then
   n=$(brew cleanup -n 2>/dev/null | grep -c '^Would remove')
+  [ "$n" -gt 0 ] && emit 0 old cmd "brew cleanup" "Homebrew: $n outdated downloads/kegs (brew cleanup)"
   [ "$n" -gt 0 ] && printf "  Homebrew: %s outdated downloads/kegs\n             -> %s (preview), %s\n" "$n" "$(cmd "brew cleanup -n")" "$(cmd "brew cleanup")"
   a=$(brew autoremove -n 2>/dev/null | sed -n 's/.*Would autoremove \([0-9]*\).*/\1/p')
+  [ -n "$a" ] && [ "$a" -gt 0 ] && emit 0 review cmd "brew autoremove" "Homebrew: $a unneeded dependencies (brew autoremove)"
   [ -n "$a" ] && [ "$a" -gt 0 ] && printf "  Homebrew: %s unneeded dependencies\n             -> %s\n" "$a" "$(cmd "brew autoremove")"
 fi
 
@@ -471,6 +513,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
       *)            how="rm -rf (regenerated on next build)" ;;
     esac
     printf "%s  %s\n          -> %s\n" "$(hsize "$kb")" "$(short "$p")" "$(cmd "$how")"
+    emit "$kb" project rm "$p" "$(short "$p") - $how"
   done
 fi
 

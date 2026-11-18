@@ -7,6 +7,10 @@ directories and superseded tool versions, sorts them by size, and prints a sugge
 cleanup command for each one. **It never deletes anything** — you review the list and
 run the commands you want yourself.
 
+Prefer not to copy-paste? The companion script **`cacheback-clean`** shows the same
+findings as a checklist: select items with space, press `y`, confirm, and only those are
+deleted.
+
 ## What it finds
 
 - **Known caches** (above a size threshold): package manager caches (npm, pnpm, Yarn,
@@ -46,7 +50,8 @@ cd cacheback
 ./cacheback
 ```
 
-Optionally copy or symlink `cacheback` into a directory on your `PATH`.
+Optionally copy or symlink `cacheback` and `cacheback-clean` into a directory on your
+`PATH`.
 
 Requirements: bash 3.2+ (macOS's built-in `/bin/bash` works) and standard
 `du` / `df` / `find` / `awk`. Tools such as `brew`, `mise` or `docker` are queried only
@@ -81,6 +86,38 @@ Example (abridged):
              -> rm -f "/Users/you/.local/share/claude/versions/2.1.323"
   Old versions total: 10 items, 1.4G (excluding Homebrew/mise/apt/snap)
 ```
+
+## Interactive cleanup: `cacheback-clean`
+
+```sh
+cacheback-clean               # caches (>= 100 MB) and old versions
+cacheback-clean -m 500 -p ~/src
+```
+
+```
+cacheback-clean  2 selected, 3.9G   (2/48)
+space select   a all/none   y delete selected   q quit   up/down j/k move
+  [x]    2.4G  [cache]   ~/.local/share/pnpm - pnpm store / global: pnpm store prune
+> [x]    1.5G  [cache]   ~/Library/Caches/ms-playwright - Playwright browsers
+  [ ]    337M  [old]     ~/.local/share/claude/versions/2.1.326 - Claude Code
+  [ ]    187M  [review]  ~/Library/Android/sdk/build-tools/34.0.0 - Android ...
+```
+
+| Key | Action |
+|---|---|
+| `↑` `↓` / `j` `k` | move |
+| `space` | select / unselect |
+| `a` | select all / none |
+| `y` | show what will run, then ask `[y/N]` before deleting |
+| `q` | quit without deleting |
+
+- Nothing is pre-selected. `[review]` items may still be needed — check before selecting.
+- Only items with a mechanical cleanup are offered: deleting a path, or a tool's own clean
+  command (`pnpm store prune`, `pyenv uninstall`, `brew cleanup`, ...). Items that need
+  manual steps ("quit the app first") and anything requiring `sudo` stay in the report.
+- Paths are deleted only if they are inside your home directory.
+- It runs `cacheback -t` under the hood, so keep both scripts in the same directory
+  (symlinks are fine) or put `cacheback` on your `PATH`.
 
 ## Notes
 

@@ -8,11 +8,21 @@ Notes for agents/developers continuing work on `cacheback`.
 tool versions on **macOS** and **Linux / WSL (Ubuntu)**, each with a suggested cleanup
 command. It is intended to be published (English only).
 
+Two scripts:
+
+- `cacheback` — the scanner/report. **Read-only.**
+- `cacheback-clean` — interactive checklist that deletes what the user selects. It gets
+  its items from `cacheback -t` (machine-readable output) and is the **only** place
+  where anything is deleted.
+
 Hard rules:
 
-- **Never delete anything** from the script. It only measures and prints hints.
+- **`cacheback` never deletes anything.** It only measures and prints hints.
   Only run read-only / dry-run tool commands (`brew cleanup -n`, `mise prune --dry-run`,
   `apt-get -s autoremove`, `uv python dir`, ...).
+- **`cacheback-clean` deletes only after explicit selection + a `[y/N]` confirmation.**
+  Nothing pre-selected. `rm` / `rmc` targets must be strictly inside `$HOME` (checked by
+  `safe_path`). No `sudo` commands are offered.
 - **No personal data** in the script (no usernames, hostnames, project names). Use `$HOME`.
 - English for code, comments and output.
 
@@ -25,6 +35,8 @@ Hard rules:
 ./cacheback -p ~/src                    # also scan project trees (node_modules, target, .venv, ...); repeatable
 ./cacheback -h                          # help (printed from the leading header comment)
 CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on a Mac)
+./cacheback -t                          # machine-readable records (for cacheback-clean)
+./cacheback-clean [-m MB] [-p DIR]      # interactive checklist; deletes after y/N
 ```
 
 ## Structure (top to bottom)
@@ -39,6 +51,24 @@ CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on 
 5. **Old versions** section (size-independent) — see below.
 6. Optional project scan (`-p`).
 7. Largest directories (skipped with `-q`), then notes (Full Disk Access, sudo, WSL VHDX).
+
+### `-t` mode (interface to cacheback-clean)
+
+`-t` implies `-q`, redirects normal output to `/dev/null` and writes records to fd 3
+(the original stdout) via `emit`:
+
+```
+KB <TAB> LEVEL <TAB> KIND <TAB> TARGET <TAB> LABEL
+LEVEL: cache | old | review | project      KB 0 = size unknown
+KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
+```
+
+- Known caches: `cache_emit` classifies the hint. `rm -rf <same path>[ ...]` → `rm`,
+  `rm -rf <path>/*` → `rmc`, an exact match in its command whitelist → `cmd`; anything
+  else is not emitted. Add new safe, non-sudo commands to that whitelist.
+- Old versions: `rm -f/-rf @P@`, `nvm uninstall`, `sdk uninstall` (shell functions) → `rm`;
+  other hints → `cmd` with `@P@`/`@N@` quoted by `printf %q`.
+- mise / Homebrew / simulators: `cmd` with KB 0. Project scan: `rm`, level `project`.
 
 ### Old-version helpers
 
@@ -94,6 +124,9 @@ How "current" is detected:
 ## Testing
 
 ```
+# cacheback-clean: test in a sandbox (fake cacheback emitting records, HOME=<tmp dir>),
+# driven by expect; or run for real and quit with q / answer n.
+
 /bin/bash -n cacheback && bash -n cacheback   # syntax on bash 3.2 and 5.x
 ./cacheback -q                          # mac run (~30 s)
 CB_OS=linux ./cacheback -q              # Linux branch smoke test
