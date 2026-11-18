@@ -1,0 +1,113 @@
+# AGENTS.md — cacheback
+
+Notes for agents/developers continuing work on `cacheback`.
+
+## What it is
+
+`cacheback` is a **read-only** bash script that lists deletable caches and old
+tool versions on **macOS** and **Linux / WSL (Ubuntu)**, each with a suggested cleanup
+command. It is intended to be published (English only).
+
+Hard rules:
+
+- **Never delete anything** from the script. It only measures and prints hints.
+  Only run read-only / dry-run tool commands (`brew cleanup -n`, `mise prune --dry-run`,
+  `apt-get -s autoremove`, `uv python dir`, ...).
+- **No personal data** in the script (no usernames, hostnames, project names). Use `$HOME`.
+- English for code, comments and output.
+
+## Usage
+
+```
+./cacheback                             # known caches (>= 100 MB) + old versions (any size) + largest dirs
+./cacheback -m 500                      # size threshold for the cache list (MB)
+./cacheback -q                          # skip "largest directories" scan (faster)
+./cacheback -p ~/src                    # also scan project trees (node_modules, target, .venv, ...); repeatable
+./cacheback -h                          # help (printed from the header comment, lines 2-19)
+CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on a Mac)
+```
+
+## Structure (top to bottom)
+
+1. Option parsing, OS detection (`uname`; WSL via `/proc/version` containing "microsoft").
+2. Path variables: `H=$HOME`, `L=~/Library`, `AS=~/Library/Application Support`,
+   `C=${XDG_CACHE_HOME:-~/.cache}`.
+3. Target lists as heredocs, one entry per line: `path|description|cleanup hint`
+   - `COMMON` (both OSes), `MAC`, `LINUX`. Nonexistent paths are skipped automatically.
+4. **Known caches** section (threshold-based), then breakdown of `~/Library/Caches`
+   and/or `~/.cache`, then `docker system df`.
+5. **Old versions** section (size-independent) — see below.
+6. Optional project scan (`-p`).
+7. Largest directories (skipped with `-q`), then notes (Full Disk Access, sudo, WSL VHDX).
+
+### Old-version helpers
+
+- `old_versions LABEL DIR KEEP HINT LEVEL [FILTER_REGEX]`
+  - Lists entries of `DIR` except those in KEEP.
+  - KEEP: space-separated names; tokens `newest` (highest by `sort -V`) and `mtime`
+    (most recently modified) are resolved. Names not present in DIR are dropped.
+  - HINT placeholders: `@P@` = quoted full path, `@N@` = entry name.
+  - LEVEL: `old` (superseded; current is detected) or `review` (may still be needed).
+  - Adds to `OLD_TOTAL` / `OLD_COUNT`, so always call it in the current shell — never
+    inside a piped `while` loop (that runs in a subshell and loses the totals). Feed loops
+    with a here-string (`done <<< "$list"`) instead, as `grouped_old` does.
+- `grouped_old LABEL DIR MATCH_REGEX STRIP_SED HINT LEVEL` — for dirs with many
+  products/extensions with versions in their names (VS Code extensions, JetBrains);
+  keeps the newest per group.
+- `running SUBPATH` — versions currently running (from `ps`), e.g. `claude/versions`.
+- `link_target` — `readlink` of a symlink.
+
+How "current" is detected:
+
+| Tool | Kept |
+|---|---|
+| Claude Code `~/.local/share/claude/versions` | target of `~/.local/bin/claude` + running versions |
+| Cursor Agent `~/.local/share/cursor-agent/versions` | targets of `~/.local/bin/{agent,cursor-agent}` + running |
+| nvm / fnm | `node -v`, default alias, newest |
+| pyenv / rbenv | global `version` file, `$PYENV_VERSION`, newest |
+| rustup | `rustup default` / `settings.toml` |
+| asdf | `~/.tool-versions`, newest per tool |
+| SDKMAN | `current` symlink, newest |
+| mise | delegated to `mise prune --dry-run` (only `tool@version` lines shown) |
+| VS Code / Cursor server bins | most recently modified |
+| Gradle, Android SDK, Xcode DeviceSupport, uv Python, JetBrains, extensions | newest |
+
+## Compatibility constraints
+
+- Must run on **macOS `/bin/bash` 3.2**: no associative arrays, no `mapfile`/`readarray`,
+  no `${var,,}`. `+=`, `printf -v`, `sort -V` are OK (tested).
+- Shebang is `#!/usr/bin/env bash`.
+- Use `DU`/`DF`/`LS` wrappers (`command du` etc.): the author's interactive shell aliases
+  `du`→`dust`, `df`→`duf`, `ls`→colored ls. Aliases do not apply to scripts, but keep the
+  wrappers for safety.
+- Display paths via `short()` (uses `$TILDE` variable; bash 5 may tilde-expand a literal
+  `~` in `${var/pat/~}`). Hints use full quoted paths because `"~/..."` does not expand.
+- BSD vs GNU: stick to `du -sk`, `df -Pk`, `find -print0 | xargs -0`, `paste -sd' ' -`.
+- Avoid double counting in the cache total: children of `~/Library/Caches`, `~/.cache`
+  and `~/.vscode-server` are excluded from `TOTAL` (see the `case` in the cache loop).
+  Add new parent dirs there if you list both a parent and its children.
+
+## Testing
+
+```
+/bin/bash -n cacheback && bash -n cacheback   # syntax on bash 3.2 and 5.x
+./cacheback -q                          # mac run (~30 s)
+CB_OS=linux ./cacheback -q              # Linux branch smoke test
+./cacheback -q -p ~/work                # project scan
+```
+
+Not yet verified on a real WSL/Ubuntu machine — do that before publishing.
+
+## Status / TODO
+
+- [ ] Run on real WSL (Ubuntu): check `/var/*` entries, snap, `apt-get -s autoremove`,
+      `~/.vscode-server` detection, WSL note.
+- [ ] Add LICENSE (e.g. MIT) and a README before publishing.
+- [x] `grouped_old` results were missing from "Old versions total" (piped loop) — fixed with a here-string.
+- [ ] Homebrew: `brew cleanup -n` line format (`Would remove`) not verified when items exist.
+- [ ] Ideas not implemented yet (from a Codex review): simulator runtime images
+      (`xcrun simctl runtime list`), .NET SDKs (`dotnet --list-sdks`), Docker buildx
+      builders (`docker buildx du`), `$TMPDIR` / `DARWIN_USER_CACHE_DIR` on macOS,
+      Gradle `jdks/`.
+- Known non-goals: Claude desktop app data (`~/Library/Application Support/Claude/vm_bundles`)
+  is intentionally not listed as deletable (re-downloaded by the app).
