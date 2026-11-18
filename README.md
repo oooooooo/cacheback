@@ -37,7 +37,7 @@ deleted.
 - **Largest directories** in `~/Library` (macOS) or `~/.local/share` / `~/.config`
   (Linux), and the largest dot-directories in `~`.
 
-Items are tagged:
+Old-version groups are tagged:
 
 - `[old]` — superseded; the current version was detected and is kept.
 - `[review]` — probably unused, but a project or device may still need it. Check first.
@@ -74,16 +74,14 @@ Example (abridged):
 
 ```
 === Known caches (>= 100 MB) ===
-    4.6G  ~/Library/Developer/CoreSimulator/Devices               iOS simulators
-          -> xcrun simctl delete unavailable
-    2.4G  ~/.local/share/pnpm                                     pnpm store / global
-          -> pnpm store prune
+    4.6G  ~/Library/Developer/CoreSimulator/Devices               -> xcrun simctl delete unavailable
+    2.4G  ~/.local/share/pnpm                                     -> pnpm store prune
+    1.5G  ~/Library/Caches/ms-playwright                          -> rm -rf ~/Library/Caches/ms-playwright if unused
   Total (approx.): 21.3G
 
 === Old versions (any size) ===
-  Claude Code — keeping: 2.1.327
-    [old]       328M  ~/.local/share/claude/versions/2.1.323
-             -> rm -f "/Users/you/.local/share/claude/versions/2.1.323"
+  [old] Claude Code — keeping: 2.1.327
+    328M  ~/.local/share/claude/versions/2.1.323                  -> rm -f ~/.local/share/claude/versions/2.1.323
   Old versions total: 10 items, 1.4G (excluding Homebrew/mise/apt/snap)
 ```
 

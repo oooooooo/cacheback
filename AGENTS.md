@@ -46,8 +46,8 @@ CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on 
    `C=${XDG_CACHE_HOME:-~/.cache}`.
 3. Target lists as heredocs, one entry per line: `path|description|cleanup hint`
    - `COMMON` (both OSes), `MAC`, `LINUX`. Nonexistent paths are skipped automatically.
-4. **Known caches** section (threshold-based), then breakdown of `~/Library/Caches`
-   and/or `~/.cache`, then `docker system df`.
+4. **Known caches** section (threshold-based), then the children of `~/Library/Caches`
+   and/or `~/.cache` not already listed there ("Other items"), then `docker system df`.
 5. **Old versions** section (size-independent) — see below.
 6. Optional project scan (`-p`).
 7. Largest directories (skipped with `-q`), then notes (Full Disk Access, sudo, WSL VHDX).
@@ -63,20 +63,27 @@ LEVEL: cache | old | review | project      KB 0 = size unknown
 KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
 ```
 
-- Known caches: `cache_emit` classifies the hint. `rm -rf <same path>[ ...]` → `rm`,
+- Known caches: `cache_kind` classifies the hint (`cache_emit` uses it). `rm -rf <same path>[ ...]` → `rm`,
   `rm -rf <path>/*` → `rmc`, an exact match in its command whitelist → `cmd`; anything
   else is not emitted. Add new safe, non-sudo commands to that whitelist.
 - Old versions: `rm -f/-rf @P@`, `nvm uninstall`, `sdk uninstall` (shell functions) → `rm`;
-  other hints → `cmd` with `@P@`/`@N@` quoted by `printf %q`.
+  other hints → `cmd` with `@P@`/`@N@` quoted by `qword` (via `fill`).
 - mise / Homebrew / simulators: `cmd` with KB 0. Project scan: `rm`, level `project`.
+- Known caches print one line per item, the cleanup hint in place of the description
+  (the description is used only in `-t` labels). "Other items" rows get
+  `rm -rf <qpath>` (names that `read` mangles, e.g. a trailing space, get no row).
 
 ### Old-version helpers
 
 - `old_versions LABEL DIR KEEP HINT LEVEL [FILTER_REGEX]`
   - Lists entries of `DIR` except those in KEEP.
   - KEEP: space-separated names; tokens `newest` (highest by `sort -V`) and `mtime`
-    (most recently modified) are resolved. Names not present in DIR are dropped.
-  - HINT placeholders: `@P@` = quoted full path, `@N@` = entry name.
+    (most recently modified) are resolved. Names not present in DIR are dropped; if
+    none is left, the newest is kept, so every entry is never offered. `mtime` picks
+    among the real entries (an `ls` line can be a fragment of a name with a newline).
+  - HINT placeholders: `@P@` = shell-safe path (`qpath`; `-t` uses the full path),
+    `@N@` = shell-safe entry name (`qword`). `fill` substitutes them in one pass, so a
+    name containing `@N@` stays literal.
   - LEVEL: `old` (superseded; current is detected) or `review` (may still be needed).
   - Adds to `OLD_TOTAL` / `OLD_COUNT`, so always call it in the current shell — never
     inside a piped `while` loop (that runs in a subshell and loses the totals). Feed loops
@@ -90,7 +97,7 @@ KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
 How "current" is detected:
 
 | Tool | Kept |
-|---|---|
+| --- | --- |
 | Claude Code `~/.local/share/claude/versions` | target of `~/.local/bin/claude` + running versions |
 | Cursor Agent `~/.local/share/cursor-agent/versions` | targets of `~/.local/bin/{agent,cursor-agent}` + running |
 | nvm / fnm | `node -v`, default alias, newest |
@@ -114,8 +121,19 @@ How "current" is detected:
   `hsize KB [WIDTH]` (pads, then colors: >= 1G red, >= 100M yellow, else green),
   suggested commands with `cmd`, section headers with `hdr`. Never put color codes inside
   `%Ns` padding (escape codes break alignment) — pad first, as `hsize` does.
+- Print every item with `row SIZE TEXT [CMD] [NOTE]` (`SIZE  TEXT -> CMD  (NOTE)`, same
+  columns in all sections). SIZE is KB, or `old`/`review` for count lines with no size.
+  CMD must be runnable as-is (it is colored as a command); explanations go in NOTE.
+  Old-version groups carry `tag LEVEL` on their header.
 - Display paths via `short()` (uses `$TILDE` variable; bash 5 may tilde-expand a literal
-  `~` in `${var/pat/~}`). Hints use full quoted paths because `"~/..."` does not expand.
+  `~` in `${var/pat/~}`). Old-version and "Other items" commands use `qpath`: `~/`
+  plus the single-quoted rest (`"~/..."` does not expand; `%q` leaves `#`, a zsh glob).
+  `-t` TARGETs keep full paths. `-t` cmd records are run by `cacheback-clean` via
+  `bash -c`, so never put an unquoted name into a hint template; asdf/SDKMAN tool names
+  are part of the template and are skipped unless they are plain words. `emit` drops
+  records whose fields contain a tab or newline.
+- `shopt -u patsub_replacement` at the top: bash 5.2 otherwise rewrites `&` and `\`
+  in the replacement of `${var//pat/rep}` (breaks `@P@`/`@N@` substitution).
 - BSD vs GNU: stick to `du -sk`, `df -Pk`, `find -print0 | xargs -0`, `paste -sd' ' -`.
 - Avoid double counting in the cache total: children of `~/Library/Caches`, `~/.cache`
   and `~/.vscode-server` are excluded from `TOTAL` (see the `case` in the cache loop).
@@ -127,11 +145,16 @@ How "current" is detected:
 # cacheback-clean: test in a sandbox (fake cacheback emitting records, HOME=<tmp dir>),
 # driven by expect; or run for real and quit with q / answer n.
 
+tests/run.sh                            # all tests/test_*.sh (sandbox HOME, stubbed tools)
 /bin/bash -n cacheback && bash -n cacheback   # syntax on bash 3.2 and 5.x
 ./cacheback -q                          # mac run (~30 s)
 CB_OS=linux ./cacheback -q              # Linux branch smoke test
 ./cacheback -q -p ~/work                # project scan
 ```
+
+Tests build a throwaway `HOME` with `mktemp -d` and replace tools (`brew`, `asdf`, ...)
+with stubs that print their arguments, so printed and `-t` commands are checked by
+running them. Write the test first and see it fail for the expected reason.
 
 Not yet verified on a real WSL/Ubuntu machine — do that before publishing.
 

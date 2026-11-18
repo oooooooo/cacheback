@@ -5,6 +5,7 @@
 # size, with a suggested cleanup command for each item. Review before running them.
 # To pick items and delete them interactively, use the companion script cacheback-clean.
 #
+# Old versions are tagged per group (or in the size column of lines without a size):
 #   [old]     superseded version; the current/active one is detected and kept
 #   [review]  probably unused, but projects or devices may still need it — check first
 #
@@ -19,6 +20,10 @@
 # Colors are used when stdout is a terminal; set NO_COLOR=1 to disable them.
 #
 # Works with macOS's bash 3.2 and GNU/Linux bash 4+/5+. Set CB_OS=mac|linux to force a branch.
+
+# bash 5.2 would turn "&" in ${var//pat/$rep} into the match and drop backslashes from $rep,
+# corrupting quoted paths in hints. Older bash lacks the option; ignore the error there.
+shopt -u patsub_replacement 2>/dev/null || true
 
 MIN_MB=100
 QUICK=0
@@ -61,7 +66,17 @@ LS() { command ls "$@"; }
 
 human() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if (k>=1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
 sizekb() { DU -sk "$1" 2>/dev/null | tail -1 | awk '{print $1}'; }
-short()  { local p=$1; echo "${p/#$H/$TILDE}"; }
+short()  { local p=$1; echo "${p/#"$H"/$TILDE}"; }
+# Shell-safe word for printed and -t commands, bare when it is plain.
+# Single quotes rather than %q: %q leaves "#" bare, a glob operator in zsh with extendedglob.
+qword()  {
+  case $1 in
+    *[!A-Za-z0-9._/+-]*) local sq="'\\''"; printf "'%s'" "${1//\'/$sq}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# Shell-safe path: "~/..." expands only unquoted, so quote just the rest.
+qpath()  { case $1 in "$H"/*) printf '%s/%s' "$TILDE" "$(qword "${1#"$H"/}")" ;; *) qword "$1" ;; esac; }
 
 # --- Colors (only on a terminal; honors NO_COLOR) ----------------------------
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
@@ -78,6 +93,20 @@ hsize() {
 }
 cmd() { printf '%s%s%s' "$C_CYN" "$1" "$C_RST"; }        # suggested command
 hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }      # section header
+# One item: SIZE  TEXT -> CMD  (NOTE), with the same columns in every section.
+# SIZE: KB, or old/review to show the level where no size is known.
+# CMD is colored as a runnable command, so anything else goes into NOTE.
+row() { # size text [cmd] [note]
+  local s
+  case $1 in
+    old|review) printf -v s '%8s' "[$1]"; s=$(tag "$1" "$s") ;;
+    *) s=$(hsize "$1") ;;
+  esac
+  if [ -n "${3:-}" ]; then printf "%s  %-55s -> %s%s\n" "$s" "$2" "$(cmd "$3")" "${4:+  ($4)}"
+  else printf "%s  %s\n" "$s" "$2"; fi
+}
+tag() { # level [padded text] -> colored "[level]"
+  local c=$C_YEL; [ "$1" = old ] && c=$C_DIM; printf '%s%s%s' "$c" "${2:-[$1]}" "$C_RST"; }
 
 # --- Machine-readable mode (-t), consumed by cacheback-clean -----------------
 # Normal output is discarded; one record per deletable item goes to stdout:
@@ -87,26 +116,40 @@ hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }      # section header
 #          cmd = run the shell command TARGET (KB 0 = size unknown)
 # Only items with a mechanical cleanup are emitted; "quit the app first" style hints are not.
 if [ "$TSV" -eq 1 ]; then exec 3>&1 >/dev/null; C_RED=; C_YEL=; C_GRN=; C_CYN=; C_BLD=; C_DIM=; C_RST=; fi
-emit() { [ "$TSV" -eq 1 ] && printf '%s\t%s\t%s\t%s\t%s\n' "$@" >&3; return 0; }
+emit() {
+  [ "$TSV" -eq 1 ] || return 0
+  # A tab or newline inside a field would split the record in cacheback-clean; drop it instead.
+  case "$*" in *$'\t'*|*$'\n'*) return 0 ;; esac
+  printf '%s\t%s\t%s\t%s\t%s\n' "$@" >&3
+}
 # Commands from the target lists that are safe to run as-is (user-level, no sudo).
-cache_emit() { # kb path desc hint
-  local sp; sp=$(short "$2")
-  case $4 in
-    "rm -rf $sp"|"rm -rf $sp "*) emit "$1" cache rm "$2" "$sp - $3" ;;
-    "rm -rf $sp/*")             emit "$1" cache rmc "$2" "$sp/* - $3" ;;
-    "npm cache clean --force"|"yarn cache clean"|"pnpm store prune"|"bun pm cache rm"|\
+cache_kind() { # path hint -> rm | rmc | cmd | (empty: not offered by cacheback-clean)
+  local sp; sp=$(short "$1")
+  case $2 in
+    "rm -rf $sp"|"rm -rf $sp "*) echo rm ;;
+    "rm -rf $sp/*")             echo rmc ;;
+    "npm cache clean --force"|"npm cache npx rm --force"|"yarn cache clean"|"pnpm store prune"|\
+    "bun pm cache rm"|\
     "uv cache clean"|"python -m pip cache purge"|"ccache --clear"|"go clean -modcache"|\
     "go clean -cache"|"dotnet nuget locals all --clear"|"composer clear-cache"|\
     "pod cache clean --all"|"gem cleanup"|"brew cleanup --prune=all"|"trivy clean --all"|\
     "vagrant box prune"|"docker buildx prune")
-                                emit "$1" cache cmd "$4" "$sp - $3: $4" ;;
+                                echo cmd ;;
+  esac
+}
+cache_emit() { # kb path desc hint
+  local sp; sp=$(short "$2")
+  case $(cache_kind "$2" "$4") in
+    rm)  emit "$1" cache rm "$2" "$sp - $3" ;;
+    rmc) emit "$1" cache rmc "$2" "$sp/* - $3" ;;
+    cmd) emit "$1" cache cmd "$4" "$sp - $3: $4" ;;
   esac
 }
 
 # --- Known cache locations: path | description | cleanup ---------------------
 COMMON=$(cat <<EOF
 $H/.npm/_cacache|npm cache|npm cache clean --force
-$H/.npm/_npx|npx package cache|rm -rf ~/.npm/_npx
+$H/.npm/_npx|npx package cache|npm cache npx rm --force
 $H/.npm/_logs|npm logs|rm -rf ~/.npm/_logs
 $H/.yarn/berry/cache|Yarn cache|yarn cache clean
 $H/.pnpm-store|pnpm store|pnpm store prune
@@ -249,17 +292,25 @@ while IFS='|' read -r p desc how; do
   case "$p" in "$L/Caches"/*|"$C"/*|"$H/.vscode-server"/*) ;; *) TOTAL=$((TOTAL + kb)) ;; esac
 done <<< "$TARGETS"
 printf "%s" "$RES" | sort -t'|' -k1,1nr | while IFS='|' read -r kb p desc how; do
-  printf "%s  %-55s %s\n          -> %s\n" "$(hsize "$kb")" "$p" "$desc" "$(cmd "$how")"
+  row "$kb" "$p" "$how"
 done
 echo "  ${C_BLD}Total (approx.):${C_RST} $(hsize $TOTAL 0)"
 
+# Children already shown under Known caches are skipped; the rest are caches with no entry yet.
+LISTED=$(printf '%s' "$RES" | cut -d'|' -f2)
 for d in "${BREAKDOWN[@]}"; do
   [ -d "$d" ] || continue
   echo
-  hdr "=== Breakdown of $(short "$d") (top 15) ==="
-  DU -sk "$d"/* "$d"/.[!.]* 2>/dev/null | sort -nr | head -15 | while read -r kb p; do
-    [ "$kb" -ge "$MIN_KB" ] && printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"
-  done
+  hdr "=== Other items in $(short "$d") (not listed above, top 15) ==="
+  DU -sk "$d"/* "$d"/.[!.]* 2>/dev/null | sort -nr | while read -r kb p; do
+    [ "$kb" -ge "$MIN_KB" ] || break
+    # read strips trailing blanks and splits at newlines; skip names it mangled rather than
+    # print an rm for a different path.
+    [ -e "$p" ] || continue
+    sp=$(short "$p")
+    printf '%s\n' "$LISTED" | grep -Fxq -- "$sp" && continue
+    row "$kb" "$sp" "rm -rf $(qpath "$p")"
+  done | head -15
 done
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
@@ -274,7 +325,7 @@ fi
 #   old_versions LABEL DIR KEEP HINT LEVEL [FILTER_REGEX]
 #   KEEP: space-separated names to keep; tokens "newest" (highest by version sort)
 #         and "mtime" (most recently modified) are resolved. Empty KEEP = newest.
-#   HINT: @P@ = quoted full path, @N@ = entry name.
+#   HINT: @P@ = shell-safe path (qpath), @N@ = shell-safe entry name (qword).
 OLD_TOTAL=0
 OLD_COUNT=0
 
@@ -284,40 +335,64 @@ resolve_keep() { # names spec dir filter -> newline-separated keep list
   for w in $spec; do
     case $w in
       newest) printf '%s\n' "$names" | sort -V | tail -1 ;;
-      mtime)  (cd "$dir" 2>/dev/null && LS -1t | grep -E -- "$filter" | head -1) ;;
+      mtime)  # Picked from NAMES (real entries), not a fresh ls that may contain fake lines.
+              local n best=""
+              while IFS= read -r n; do
+                { [ -z "$best" ] || [ "$dir/$n" -nt "$dir/$best" ]; } && best=$n
+              done <<< "$names"
+              printf '%s\n' "$best" ;;
       *)      printf '%s\n' "$w" ;;
     esac
   done
 }
 
+fill() { # template path name -> template with @P@/@N@ replaced in one pass
+  local t=$1 out="" pre
+  while :; do
+    pre=${t%%@[PN]@*}
+    [ "$pre" = "$t" ] && break
+    # Substituted text is appended to out, never rescanned, so a name containing @N@ stays literal.
+    case ${t:${#pre}:3} in @P@) out+=$pre$2 ;; *) out+=$pre$3 ;; esac
+    t=${t:$((${#pre} + 3))}
+  done
+  printf '%s' "$out$t"
+}
+
 old_versions() {
   local label=$1 dir=$2 spec=$3 hint=$4 level=$5 filter=${6:-.}
   [ -d "$dir" ] || return 0
-  local names keep n p q kb h lv line out="" cnt=0 tot=0
+  local names keep n p kb h line out="" cnt=0 tot=0
   names=$(LS -1 "$dir" 2>/dev/null | grep -Ev '^(current|default|latest|stable)$' | grep -E -- "$filter")
+  # ls splits a name containing a newline into lines that are not entries; such a fake
+  # "newest" would push the real newest out of the keep list.
+  # -L keeps dangling version symlinks; sort -u drops a fake line that equals a real name.
+  names=$(while IFS= read -r n; do
+    [ -n "$n" ] && { [ -e "$dir/$n" ] || [ -L "$dir/$n" ]; } && printf '%s\n' "$n"
+  done <<< "$names" | sort -u)
   [ -n "$names" ] || return 0
   # Only keep names that actually exist in DIR (drops noise such as unresolved aliases).
   keep=$(resolve_keep "$names" "$spec" "$dir" "$filter" | grep -v '^$' | sort -u | grep -Fx -- "$names")
+  # Never offer every entry: if the current version was not found, keep the newest.
+  [ -n "$keep" ] || keep=$(resolve_keep "$names" newest "$dir" "$filter")
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     printf '%s\n' "$keep" | grep -Fxq -- "$n" && continue
     p="$dir/$n"; kb=$(sizekb "$p"); kb=${kb:-0}
-    q="\"$p\""; h=${hint//@P@/$q}; h=${h//@N@/$n}
-    lv=$C_YEL; [ "$level" = old ] && lv=$C_DIM
-    printf -v line "    %s%-8s%s %s  %s\n             -> %s\n" "$lv" "[$level]" "$C_RST" "$(hsize "$kb" 7)" "$(short "$p")" "$(cmd "$h")"
+    h=$(fill "$hint" "$(qpath "$p")" "$(qword "$n")")
+    line=$(row "$kb" "$(short "$p")" "$h")$'\n'
     out+=$line; cnt=$((cnt + 1)); tot=$((tot + kb))
     if [ "$TSV" -eq 1 ]; then
       case $hint in
         # nvm and sdk are shell functions (not runnable from a script); their versions are plain dirs.
         "rm -f @P@"|"rm -rf @P@"|"nvm uninstall @N@"|"sdk uninstall "*)
           emit "$kb" "$level" rm "$p" "$(short "$p") - $label" ;;
-        *) h=${hint//@P@/$(printf %q "$p")}; h=${h//@N@/$(printf %q "$n")}
+        *) h=$(fill "$hint" "$(qword "$p")" "$(qword "$n")")
           emit "$kb" "$level" cmd "$h" "$(short "$p") - $label: $h" ;;
       esac
     fi
   done <<< "$names"
   [ $cnt -gt 0 ] || return 0
-  printf "  %s — keeping: %s\n%s" "$label" "$(printf '%s\n' "$keep" | paste -sd' ' -)" "$out"
+  printf "  %s %s — keeping: %s\n%s" "$(tag "$level")" "$label" "$(printf '%s\n' "$keep" | paste -sd' ' -)" "$out"
   OLD_TOTAL=$((OLD_TOTAL + tot)); OLD_COUNT=$((OLD_COUNT + cnt))
 }
 
@@ -364,9 +439,9 @@ if command -v mise >/dev/null 2>&1; then
   # Keep only lines naming a tool@version; drop progress/status output.
   MP=$(mise prune --dry-run 2>&1 | grep -E '[A-Za-z0-9_.:/-]+@[0-9A-Za-z]' | grep -vi 'error' | head -40)
   if [ -n "$MP" ]; then
-    echo "  mise (mise prune --dry-run):"
-    printf '%s\n' "$MP" | sed 's/^/    [old]    /'
-    echo "             -> $(cmd "mise prune")"
+    echo "  $(tag old) mise (mise prune --dry-run)"
+    while IFS= read -r m; do row old "$m"; done <<< "$MP"
+    row old "(all of the above)" "mise prune"
     emit 0 old cmd "mise prune" "mise: $(printf '%s\n' "$MP" | wc -l | tr -d ' ') unused tool versions (mise prune)"
   fi
 fi
@@ -406,6 +481,8 @@ AD=${ASDF_DATA_DIR:-$H/.asdf}
 for t in "$AD"/installs/*/; do
   [ -d "$t" ] || continue
   tn=$(basename "$t")
+  # The tool name is part of the hint template; skip names that are not plain words.
+  case $tn in *[!A-Za-z0-9._+-]*) continue ;; esac
   v=$(awk -v t="$tn" '$1==t{$1=""; print}' "$H/.tool-versions" 2>/dev/null)
   old_versions "asdf $tn (also check .tool-versions)" "${t%/}" "newest $v" "asdf uninstall $tn @N@" review
 done
@@ -413,7 +490,9 @@ done
 # SDKMAN — keep the "current" symlink target.
 for cdir in "${SDKMAN_DIR:-$H/.sdkman}"/candidates/*/; do
   [ -d "$cdir" ] || continue
-  cn=$(basename "$cdir"); cur=$(basename "$(link_target "${cdir}current")" 2>/dev/null)
+  cn=$(basename "$cdir")
+  case $cn in *[!A-Za-z0-9._+-]*) continue ;; esac
+  cur=$(basename "$(link_target "${cdir}current")" 2>/dev/null)
   old_versions "SDKMAN $cn" "${cdir%/}" "newest $cur" "sdk uninstall $cn @N@" review
 done
 
@@ -432,7 +511,7 @@ old_versions "Gradle per-version caches" "$GH/caches" newest "rm -rf @P@" old '^
 # Android SDK
 if [ "$OS" = mac ]; then ASDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$L/Android/sdk}}; else ASDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$H/Android/Sdk}}; fi
 for cat in build-tools platforms ndk cmake; do
-  old_versions "Android SDK $cat (check projects' requirements)" "$ASDK/$cat" newest "sdkmanager --uninstall \"$cat;@N@\"" review
+  old_versions "Android SDK $cat (check projects' requirements)" "$ASDK/$cat" newest "sdkmanager --uninstall $cat\\;@N@" review
 done
 
 # VS Code / Cursor server builds (WSL / SSH remotes) — keep the most recently used.
@@ -442,7 +521,10 @@ for d in "$H/.vscode-server/bin" "$H/.vscode-server/cli/servers" "$H/.vscode-ser
 done
 
 # Editor extensions: duplicate versions of the same extension (VS Code and its forks).
-for d in "$H"/.*/extensions "$H/.vscode-server/extensions" "$H/.cursor-server/extensions"; do
+# The glob already covers ~/.vscode-server/extensions and ~/.cursor-server/extensions.
+for d in "$H"/.*/extensions; do
+  # bash 3.2 also matches . and .., i.e. ~/extensions, which is not an editor dir.
+  case $d in "$H"/./*|"$H"/../*) continue ;; esac
   [ -d "$d" ] || continue
   grouped_old "$(short "$d")" "$d" '-[0-9]+\.[0-9]+\.[0-9]+' 's/-[0-9]+\.[0-9]+\.[0-9]+.*$//' "rm -rf @P@" old
 done
@@ -465,7 +547,8 @@ if [ "$OS" = mac ]; then
   if [ -d "$L/Developer/CoreSimulator/Devices" ] && xcode-select -p >/dev/null 2>&1; then
     n=$(xcrun simctl list devices unavailable 2>/dev/null | grep -c '(unavailable')
     [ "$n" -gt 0 ] && emit 0 old cmd "xcrun simctl delete unavailable" "Simulators: $n unavailable devices (xcrun simctl delete unavailable)"
-    [ "$n" -gt 0 ] && printf "  Simulators: %s unavailable devices\n             -> %s (runtimes: Xcode > Settings > Components)\n" "$n" "$(cmd "xcrun simctl delete unavailable")"
+    [ "$n" -gt 0 ] && row old "Simulators: $n unavailable devices" "xcrun simctl delete unavailable" \
+      "runtimes: Xcode > Settings > Components"
   fi
 fi
 
@@ -473,21 +556,21 @@ fi
 if command -v brew >/dev/null 2>&1; then
   n=$(brew cleanup -n 2>/dev/null | grep -c '^Would remove')
   [ "$n" -gt 0 ] && emit 0 old cmd "brew cleanup" "Homebrew: $n outdated downloads/kegs (brew cleanup)"
-  [ "$n" -gt 0 ] && printf "  Homebrew: %s outdated downloads/kegs\n             -> %s (preview), %s\n" "$n" "$(cmd "brew cleanup -n")" "$(cmd "brew cleanup")"
+  [ "$n" -gt 0 ] && row old "Homebrew: $n outdated downloads/kegs" "brew cleanup" "preview: brew cleanup -n"
   a=$(brew autoremove -n 2>/dev/null | sed -n 's/.*Would autoremove \([0-9]*\).*/\1/p')
   [ -n "$a" ] && [ "$a" -gt 0 ] && emit 0 review cmd "brew autoremove" "Homebrew: $a unneeded dependencies (brew autoremove)"
-  [ -n "$a" ] && [ "$a" -gt 0 ] && printf "  Homebrew: %s unneeded dependencies\n             -> %s\n" "$a" "$(cmd "brew autoremove")"
+  [ -n "$a" ] && [ "$a" -gt 0 ] && row review "Homebrew: $a unneeded dependencies" "brew autoremove"
 fi
 
 if [ "$OS" = linux ]; then
   if command -v snap >/dev/null 2>&1; then
     snap list --all 2>/dev/null | awk '/disabled/{print $1, $3}' | while read -r sn rev; do
-      printf "    %s%-8s%s snap %s rev %s\n             -> %s\n" "$C_DIM" "[old]" "$C_RST" "$sn" "$rev" "$(cmd "sudo snap remove $sn --revision=$rev")"
+      row old "snap $sn rev $rev (disabled)" "sudo snap remove $sn --revision=$rev"
     done
   fi
   if command -v apt-get >/dev/null 2>&1; then
     n=$(apt-get -s autoremove 2>/dev/null | grep -c '^Remv')
-    [ "$n" -gt 0 ] && printf "  apt: %s packages no longer needed (old kernels, deps)\n             -> %s\n" "$n" "$(cmd "sudo apt autoremove")"
+    [ "$n" -gt 0 ] && row review "apt: $n packages no longer needed" "sudo apt autoremove"
   fi
 fi
 
@@ -504,15 +587,20 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
          -o -name .parcel-cache -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache \
          -o -name __pycache__ -o -name .venv -o -name .gradle -o -name .dart_tool -o -name Pods \) \
          -prune -print0 2>/dev/null
-  done | xargs -0 du -sk 2>/dev/null | sort -nr | head -30 | while read -r kb p; do
+  done | while IFS= read -r -d '' p; do
+    # du output is line-based: a newline in a path would be read as a different, real path.
+    case $p in *$'\n'*) ;; *) printf '%s\0' "$p" ;; esac
+  done | xargs -0 du -sk 2>/dev/null | sort -nr | head -30 | while IFS=$'\t' read -r kb p; do
+    case $kb in ''|*[!0-9]*) continue ;; esac
+    [ -d "$p" ] || continue
     case $(basename "$p") in
-      node_modules) how="rm -rf, then reinstall (npm/pnpm/yarn install)" ;;
-      target)       how="cargo clean / mvn clean" ;;
-      .venv)        how="rm -rf, then recreate (uv sync / python -m venv)" ;;
-      Pods)         how="rm -rf, then pod install" ;;
-      *)            how="rm -rf (regenerated on next build)" ;;
+      node_modules) how="then npm/pnpm/yarn install" ;;
+      target)       how="or cargo clean / mvn clean" ;;
+      .venv)        how="then uv sync / python -m venv" ;;
+      Pods)         how="then pod install" ;;
+      *)            how="regenerated on next build" ;;
     esac
-    printf "%s  %s\n          -> %s\n" "$(hsize "$kb")" "$(short "$p")" "$(cmd "$how")"
+    row "$kb" "$(short "$p")" "rm -rf $(qpath "$p")" "$how"
     emit "$kb" project rm "$p" "$(short "$p") - $how"
   done
 fi
@@ -520,11 +608,12 @@ fi
 # ============================================================================
 if [ "$QUICK" -eq 0 ]; then
   echo
+  # Headers stay outside the if: its output is piped into sort, which would reorder them.
+  if [ "$OS" = mac ]; then hdr "=== Largest directories in ~/Library (depth 2, top 20) ==="
+  else hdr "=== Largest directories in ~/.local/share and ~/.config (top 20) ==="; fi
   if [ "$OS" = mac ]; then
-    hdr "=== Largest directories in ~/Library (depth 2, top 20) ==="
     find "$L" -mindepth 2 -maxdepth 2 -type d -print0 2>/dev/null | xargs -0 du -sk 2>/dev/null
   else
-    hdr "=== Largest directories in ~/.local/share and ~/.config (top 20) ==="
     DU -sk "$H"/.local/share/* "$H"/.config/* 2>/dev/null
   fi | sort -nr | head -20 | while read -r kb p; do printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"; done
   echo
@@ -535,7 +624,7 @@ if [ "$QUICK" -eq 0 ]; then
 fi
 
 echo
-echo "Note: nothing was deleted."
+echo "Note: nothing was deleted. To pick items and delete them, run cacheback-clean."
 if [ "$OS" = mac ]; then
   echo "Note: some folders may be unreadable without Full Disk Access for your terminal."
 else
