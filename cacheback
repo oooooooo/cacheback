@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # cacheback — Find deletable caches and old tool versions (macOS / Linux / WSL).
 #
-# READ-ONLY: this script never deletes anything. It prints what it finds, sorted by
-# size, with a suggested cleanup command for each item. Review before running them.
-# To pick items and delete them interactively, use the companion script cacheback-clean.
+# Prints what it finds, sorted by size, with a suggested cleanup command for each item.
+# Then, in a terminal, it asks "Delete some of these now? [y/N]". On y, pick items in a
+# checklist (nothing is preselected) and confirm again; only those items are deleted.
+# Without a terminal, or with -n, nothing is ever deleted.
+#
+# Checklist keys: up/down or j/k move, space select, a all/none, y delete selected, q quit
 #
 # Old versions are tagged per group (or in the size column of lines without a size):
 #   [old]     superseded version; the current/active one is detected and kept
@@ -15,7 +18,8 @@
 #   cacheback -q                quick: skip the "largest directories" scan
 #   cacheback -p ~/src          also scan project trees for node_modules, target, .next, .venv, ...
 #                               (-p can be given more than once)
-#   cacheback -t                machine-readable list of deletable items (used by cacheback-clean)
+#   cacheback -n                report only: never ask to delete
+#   cacheback -t                machine-readable list of deletable items (no report, no prompt)
 #
 # Colors are used when stdout is a terminal; set NO_COLOR=1 to disable them.
 #
@@ -28,14 +32,16 @@ shopt -u patsub_replacement 2>/dev/null || true
 MIN_MB=100
 QUICK=0
 TSV=0
+NOPROMPT=0
 PROJECT_DIRS=()
 usage() { awk 'NR>1 && !/^#/{exit} NR>1' "$0" | sed 's/^# \{0,1\}//'; }
-while getopts "m:qp:th" o; do
+while getopts "m:qp:tnh" o; do
   case $o in
     m) MIN_MB=$OPTARG ;;
     q) QUICK=1 ;;
     p) PROJECT_DIRS+=("$OPTARG") ;;
     t) TSV=1; QUICK=1 ;;
+    n) NOPROMPT=1 ;;
     h) usage; exit 0 ;;
     *) usage; exit 1 ;;
   esac
@@ -108,22 +114,50 @@ row() { # size text [cmd] [note]
 tag() { # level [padded text] -> colored "[level]"
   local c=$C_YEL; [ "$1" = old ] && c=$C_DIM; printf '%s%s%s' "$c" "${2:-[$1]}" "$C_RST"; }
 
-# --- Machine-readable mode (-t), consumed by cacheback-clean -----------------
-# Normal output is discarded; one record per deletable item goes to stdout:
+# --- Records of deletable items: -t output, and the checklist after the report ---
+# One record per deletable item is written to fd 3:
 #   KB <TAB> LEVEL <TAB> KIND <TAB> TARGET <TAB> LABEL
 #   LEVEL: cache | old | review | project
 #   KIND:  rm  = delete the path TARGET;  rmc = delete the contents of TARGET;
 #          cmd = run the shell command TARGET (KB 0 = size unknown)
 # Only items with a mechanical cleanup are emitted; "quit the app first" style hints are not.
-if [ "$TSV" -eq 1 ]; then exec 3>&1 >/dev/null; C_RED=; C_YEL=; C_GRN=; C_CYN=; C_BLD=; C_DIM=; C_RST=; fi
+# -t: fd 3 is stdout and the report is discarded. Asking to delete: fd 3 is a temp file read
+# back after the report. Otherwise fd 3 is /dev/null and nothing is written anywhere.
+# CB_ASSUME_TTY=1 lets tests pipe keystrokes in; deleting still needs y, a selection and y.
+is_terminal() { [ "${CB_ASSUME_TTY:-}" = 1 ] || { [ -t 0 ] && [ -t 1 ]; }; }
+ASK=0; REC=""; UI_ON=0; STAGE=scan; STTY_SAVED=""; ok=0
+cleanup() {
+  [ "$UI_ON" -eq 1 ] && leave_ui
+  # bash 3.2 can leave the terminal in -echo -icanon when a trap exits during read -s.
+  [ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" 2>/dev/null
+  case $STAGE in
+    ask|ui) printf '\nNothing was deleted.\n' ;;
+    delete) printf '\nInterrupted. %s item(s) were deleted before stopping; the item in progress may be partly deleted.\n' "$ok" ;;
+  esac
+  [ -z "$REC" ] || rm -f "$REC"
+}
+if [ "$TSV" -eq 1 ]; then
+  exec 3>&1 >/dev/null; C_RED=; C_YEL=; C_GRN=; C_CYN=; C_BLD=; C_DIM=; C_RST=
+elif [ "$NOPROMPT" -eq 0 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ] && is_terminal &&
+     REC=$(mktemp "${TMPDIR:-/tmp}/cacheback.XXXXXX"); then
+  ASK=1
+  # Traps on signals make sure the EXIT trap (temp file, leaving the checklist screen) runs.
+  trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+  [ -t 0 ] && STTY_SAVED=$(stty -g 2>/dev/null)
+  exec 3>"$REC"
+  # Tools run during the scan (mise, brew, ...) may prompt or read stdin; keep the user's
+  # keys for our prompt by giving the scan /dev/null and restoring stdin afterwards.
+  exec 4<&0 0</dev/null
+else
+  REC=""; exec 3>/dev/null
+fi
 emit() {
-  [ "$TSV" -eq 1 ] || return 0
-  # A tab or newline inside a field would split the record in cacheback-clean; drop it instead.
+  # A tab or newline inside a field would split the record when read back; drop it instead.
   case "$*" in *$'\t'*|*$'\n'*) return 0 ;; esac
   printf '%s\t%s\t%s\t%s\t%s\n' "$@" >&3
 }
 # Commands from the target lists that are safe to run as-is (user-level, no sudo).
-cache_kind() { # path hint -> rm | rmc | cmd | (empty: not offered by cacheback-clean)
+cache_kind() { # path hint -> rm | rmc | cmd | (empty: not offered for deletion)
   local sp; sp=$(short "$1")
   case $2 in
     "rm -rf $sp"|"rm -rf $sp "*) echo rm ;;
@@ -302,6 +336,7 @@ for d in "${BREAKDOWN[@]}"; do
   [ -d "$d" ] || continue
   echo
   hdr "=== Other items in $(short "$d") (not listed above, top 15) ==="
+  shown=0
   DU -sk "$d"/* "$d"/.[!.]* 2>/dev/null | sort -nr | while read -r kb p; do
     [ "$kb" -ge "$MIN_KB" ] || break
     # read strips trailing blanks and splits at newlines; skip names it mangled rather than
@@ -310,7 +345,11 @@ for d in "${BREAKDOWN[@]}"; do
     sp=$(short "$p")
     printf '%s\n' "$LISTED" | grep -Fxq -- "$sp" && continue
     row "$kb" "$sp" "rm -rf $(qpath "$p")"
-  done | head -15
+    emit "$kb" review rm "$p" "$sp - not a known cache"
+    # Counted here rather than with head: with SIGPIPE ignored, rows past head would still
+    # be recorded and offered for deletion without having been shown.
+    shown=$((shown + 1)); [ "$shown" -lt 15 ] || break
+  done
 done
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
@@ -406,16 +445,14 @@ old_versions() {
     case $n in -*) case $hint in *@E@*) ;; *@N@*) nocmd=1; h="" ;; esac ;; esac
     line=$(row "$kb" "$(short "$p")" "$h")$'\n'
     out+=$line; cnt=$((cnt + 1)); tot=$((tot + kb))
-    if [ "$TSV" -eq 1 ]; then
-      case $hint in
-        # nvm and sdk are shell functions (not runnable from a script); their versions are plain dirs.
-        "rm -f @P@"|"rm -rf @P@"|"nvm uninstall @N@"|"sdk uninstall "*)
-          emit "$kb" "$level" rm "$p" "$(short "$p") - $label" ;;
-        *) [ "$nocmd" -eq 1 ] && continue
-          h=$(fill "$hint" "$(qword "$p")" "$(qword "$n")" "$n")
-          emit "$kb" "$level" cmd "$h" "$(short "$p") - $label: $h" ;;
-      esac
-    fi
+    case $hint in
+      # nvm and sdk are shell functions (not runnable from a script); their versions are plain dirs.
+      "rm -f @P@"|"rm -rf @P@"|"nvm uninstall @N@"|"sdk uninstall "*)
+        emit "$kb" "$level" rm "$p" "$(short "$p") - $label" ;;
+      *) [ "$nocmd" -eq 1 ] && continue
+        h=$(fill "$hint" "$(qword "$p")" "$(qword "$n")" "$n")
+        emit "$kb" "$level" cmd "$h" "$(short "$p") - $label: $h" ;;
+    esac
   done <<< "$names"
   [ $cnt -gt 0 ] || return 0
   printf "  %s %s — keeping: %s\n%s" "$(tag "$level")" "$label" "$(printf '%s\n' "$keep" | paste -sd' ' -)" "$out"
@@ -650,7 +687,7 @@ if [ "$QUICK" -eq 0 ]; then
 fi
 
 echo
-echo "Note: nothing was deleted. To pick items and delete them, run cacheback-clean."
+[ "$ASK" -eq 1 ] || echo "Note: nothing was deleted."
 if [ "$OS" = mac ]; then
   echo "Note: some folders may be unreadable without Full Disk Access for your terminal."
 else
@@ -664,3 +701,160 @@ Note (WSL): freeing space inside Linux does not shrink the virtual disk (ext4.vh
     wsl --shutdown; Optimize-VHD -Path <path\to\ext4.vhdx> -Mode Full   # requires Hyper-V
 EOF
 fi
+
+# ============================================================================
+# Ask to delete (terminal only). Nothing below runs for pipes, -n or -t.
+[ "$ASK" -eq 1 ] || exit 0
+exec 3>&- 0<&4 4<&-
+
+# Paths are only removed when they are strictly inside $HOME, absolute and without "..".
+# A symlinked parent (e.g. ~/.cache -> elsewhere) is not detected: the check is on the string.
+safe_path() {
+  case $1 in "$H"/*) ;; *) return 1 ;; esac
+  case $1 in */../*|*/..|*/./*) return 1 ;; esac
+  [ "$1" != "$H" ] && [ "$1" != "$H/" ]
+}
+freekb() { command df -Pk "$H" | tail -1 | awk '{print $4}'; }
+
+# Biggest first, one record per action; paths outside $HOME are never offered.
+R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); N=0
+while IFS=$'\t' read -r kb lv kd tg lb; do
+  [ -n "$kd" ] || continue
+  case $kd in rm|rmc) safe_path "$tg" || continue ;; esac
+  R_KB[N]=$kb; R_LV[N]=$lv; R_KD[N]=$kd; R_TG[N]=$tg; R_LB[N]=$lb; R_SEL[N]=0; N=$((N + 1))
+done <<< "$(sort -t$'\t' -k1,1nr "$REC" | awk -F'\t' 'NF>=5 && !seen[$3 FS $4]++')"
+# cmd records are run with bash -c: keep the file that holds them around no longer than needed.
+rm -f "$REC"; REC=""
+[ "$N" -gt 0 ] || { echo "Note: nothing was deleted."; exit 0; }
+
+echo
+# Keys typed during the scan (about a minute) would otherwise answer the prompt.
+if [ -t 0 ]; then while IFS= read -rsn1 -t 1 _; do :; done; fi
+printf '%s item(s) can be deleted from here; the others need the commands above.\n' "$N"
+STAGE=ask
+printf 'Delete some of these now? [y/N] '
+IFS= read -r ans || { ans=""; echo; }
+case $ans in y|Y|yes|YES) ;; *) STAGE=finished; echo "Nothing was deleted."; exit 0 ;; esac
+
+# --- Checklist UI ---------------------------------------------------------------------
+ESC=$'\033'; C_REV=""; [ -n "$C_RST" ] && C_REV=$'\033[7m'
+NSEL=0; SELKB=0; cur=0; top=0
+enter_ui() { UI_ON=1; STAGE=ui; printf '%s' "${ESC}[?1049h${ESC}[?25l"; }
+leave_ui() { UI_ON=0; printf '%s' "${ESC}[?25h${ESC}[?1049l"; }
+
+size_col() { # kb -> 7-wide size, colored by magnitude; "-" when unknown
+  local s c=$C_GRN
+  if [ "$1" -eq 0 ]; then printf '%7s' "-"; return; fi
+  printf -v s '%7s' "$(human "$1")"
+  if [ "$1" -ge 1048576 ]; then c=$C_RED; elif [ "$1" -ge 102400 ]; then c=$C_YEL; fi
+  printf '%s%s%s' "$c" "$s" "$C_RST"
+}
+
+draw() {
+  local rows cols h i end mark tag tc lb w out
+  # shellcheck disable=SC2046  # word-split "rows cols" into $1 $2
+  set -- $(stty size 2>/dev/null); rows=${1:-0}; cols=${2:-0}
+  [ "$rows" -gt 0 ] || rows=24; [ "$cols" -gt 0 ] || cols=80
+  h=$((rows - 3)); [ $h -lt 3 ] && h=3
+  [ $cur -lt $top ] && top=$cur
+  [ $cur -ge $((top + h)) ] && top=$((cur - h + 1))
+  end=$((top + h)); [ $end -gt $N ] && end=$N
+  w=$((cols - 26)); [ $w -lt 10 ] && w=10
+  out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $(human $SELKB)   ($((cur + 1))/$N)${ESC}[K"$'\n'
+  out+="${C_DIM}space select   a all/none   y delete selected   q quit   up/down j/k move${C_RST}${ESC}[K"$'\n'
+  for ((i = top; i < end; i++)); do
+    if [ "${R_SEL[i]}" -eq 1 ]; then mark="${C_GRN}[x]${C_RST}"; else mark="[ ]"; fi
+    case ${R_LV[i]} in old) tc=$C_DIM ;; review) tc=$C_YEL ;; *) tc=$C_CYN ;; esac
+    printf -v tag '%-9s' "[${R_LV[i]}]"
+    lb=${R_LB[i]}; [ ${#lb} -gt $w ] && lb="${lb:0:$((w - 3))}..."
+    if [ $i -eq $cur ]; then out+="${C_BLD}>${C_RST} "; else out+="  "; fi
+    out+="$mark $(size_col "${R_KB[i]}")  ${tc}${tag}${C_RST} "
+    if [ $i -eq $cur ]; then out+="${C_REV}${lb}${C_RST}"; else out+="$lb"; fi
+    out+="${ESC}[K"$'\n'
+  done
+  printf '%s' "$out${ESC}[J"
+}
+
+toggle() {
+  if [ "${R_SEL[cur]}" -eq 1 ]; then R_SEL[cur]=0; NSEL=$((NSEL - 1)); SELKB=$((SELKB - R_KB[cur]))
+  else R_SEL[cur]=1; NSEL=$((NSEL + 1)); SELKB=$((SELKB + R_KB[cur])); fi
+}
+select_all() {
+  local i v=1; [ $NSEL -eq $N ] && v=0
+  NSEL=0; SELKB=0
+  for ((i = 0; i < N; i++)); do
+    R_SEL[i]=$v; [ $v -eq 1 ] && { NSEL=$((NSEL + 1)); SELKB=$((SELKB + R_KB[i])); }
+  done
+}
+action() { # i -> human-readable action
+  case ${R_KD[$1]} in
+    rm)  printf 'rm -rf %s' "$(qpath "${R_TG[$1]}")" ;;
+    rmc) printf 'rm -rf %s/*' "$(qpath "${R_TG[$1]}")" ;;
+    cmd) printf '%s' "${R_TG[$1]}" ;;
+  esac
+}
+
+confirm() {
+  local i ans
+  leave_ui
+  echo "${C_BLD}About to run (sizes as of the scan):${C_RST}"
+  for ((i = 0; i < N; i++)); do
+    [ "${R_SEL[i]}" -eq 1 ] || continue
+    printf '  %s  %s\n' "$(size_col "${R_KB[i]}")" "${C_CYN}$(action $i)${C_RST}"
+  done
+  STAGE=ask
+  printf '\nDelete %s item(s), about %s? [y/N] ' "$NSEL" "$(human $SELKB)"
+  IFS= read -r ans || { ans=""; echo; }
+  case $ans in y|Y|yes|YES) return 0 ;; esac
+  enter_ui; return 1
+}
+
+enter_ui
+while :; do
+  draw
+  IFS= read -rsn1 k || { leave_ui; STAGE=finished; echo "Nothing was deleted."; exit 0; }
+  case $k in
+    "$ESC")
+      IFS= read -rsn2 -t 1 k2
+      case $k2 in
+        '[A'|'OA') [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
+        '[B'|'OB') [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
+      esac ;;
+    k) [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
+    j) [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
+    ' ') toggle; [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
+    a|A) select_all ;;
+    y|Y) [ $NSEL -gt 0 ] && confirm && break ;;
+    q|Q) leave_ui; STAGE=finished; echo "Nothing was deleted."; exit 0 ;;
+  esac
+done
+
+# --- Delete ---------------------------------------------------------------------------
+echo
+STAGE=delete
+before=$(freekb); ok=0; fail=0
+for ((i = 0; i < N; i++)); do
+  [ "${R_SEL[i]}" -eq 1 ] || continue
+  t=${R_TG[i]}
+  printf '%s==>%s %s\n' "$C_BLD" "$C_RST" "$(action $i)"
+  case ${R_KD[i]} in
+    rm|rmc)
+      if ! safe_path "$t"; then echo "    skipped: not a path inside your home directory"; fail=$((fail + 1)); continue; fi
+      if [ ! -e "$t" ] && [ ! -L "$t" ]; then echo "    already gone"; continue; fi
+      if [ "${R_KD[i]}" = rm ]; then rm -rf -- "$t"
+      else find "$t" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; fi ;;
+    cmd) bash -c "$t" ;;
+    *) echo "    skipped: unknown action"; fail=$((fail + 1)); continue ;;
+  esac
+  # shellcheck disable=SC2181  # the status of whichever branch ran above
+  if [ $? -eq 0 ]; then ok=$((ok + 1)); else echo "    ${C_RED}failed${C_RST}"; fail=$((fail + 1)); fi
+done
+after=$(freekb)
+STAGE=finished
+
+echo
+printf 'Done: %s succeeded, %s failed or skipped.\n' "$ok" "$fail"
+printf 'Free space: %s -> %s' "$(human "$before")" "$(human "$after")"
+[ "$after" -gt "$before" ] && printf ' (+%s)' "$(human $((after - before)))"
+echo
+[ "$fail" -eq 0 ]

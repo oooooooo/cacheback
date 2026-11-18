@@ -2,14 +2,11 @@
 
 Find caches and old tool versions you can safely delete — on **macOS** and **Linux / WSL**.
 
-`cacheback` is a single, **read-only** bash script. It measures well-known cache
-directories and superseded tool versions, sorts them by size, and prints a suggested
-cleanup command for each one. **It never deletes anything** — you review the list and
-run the commands you want yourself.
-
-Prefer not to copy-paste? The companion script **`cacheback-clean`** shows the same
-findings as a checklist: select items with space, press `y`, confirm, and only those are
-deleted.
+`cacheback` is a single bash script. It measures well-known cache directories and
+superseded tool versions, sorts them by size, and prints a suggested cleanup command for
+each one. Then it asks whether to delete some of them now: answer `y`, pick items in a
+checklist, confirm, and only those are deleted. **The scan itself never deletes
+anything**, and without a terminal (pipes, scripts) or with `-n` there is no prompt.
 
 ## What it finds
 
@@ -50,8 +47,7 @@ cd cacheback
 ./cacheback
 ```
 
-Optionally copy or symlink `cacheback` and `cacheback-clean` into a directory on your
-`PATH`.
+Optionally copy or symlink `cacheback` into a directory on your `PATH`.
 
 Requirements: bash 3.2+ (macOS's built-in `/bin/bash` works) and standard
 `du` / `df` / `find` / `awk`. Tools such as `brew`, `mise` or `docker` are queried only
@@ -64,6 +60,7 @@ cacheback                 # known caches (>= 100 MB) + old versions + largest di
 cacheback -m 500          # only list caches of 500 MB or more
 cacheback -q              # quick: skip the "largest directories" scan
 cacheback -p ~/src        # also scan project trees (repeatable: -p ~/src -p ~/work)
+cacheback -n              # report only, never ask to delete
 cacheback -h              # help
 ```
 
@@ -85,15 +82,13 @@ Example (abridged):
   Old versions total: 10 items, 1.4G (excluding Homebrew/mise/apt/snap)
 ```
 
-## Interactive cleanup: `cacheback-clean`
+## Deleting
 
-```sh
-cacheback-clean               # caches (>= 100 MB) and old versions
-cacheback-clean -m 500 -p ~/src
-```
+After the report, `cacheback` asks `Delete some of these now? [y/N]`. Answer `y` to get
+a checklist of the same findings (`-m` and `-p` apply here too):
 
 ```
-cacheback-clean  2 selected, 3.9G   (2/48)
+cacheback  2 selected, 3.9G   (2/48)
 space select   a all/none   y delete selected   q quit   up/down j/k move
   [x]    2.4G  [cache]   ~/.local/share/pnpm - pnpm store / global: pnpm store prune
 > [x]    1.5G  [cache]   ~/Library/Caches/ms-playwright - Playwright browsers
@@ -114,8 +109,7 @@ space select   a all/none   y delete selected   q quit   up/down j/k move
   command (`pnpm store prune`, `pyenv uninstall`, `brew cleanup`, ...). Items that need
   manual steps ("quit the app first") and anything requiring `sudo` stay in the report.
 - Paths are deleted only if they are inside your home directory.
-- It runs `cacheback -t` under the hood, so keep both scripts in the same directory
-  (symlinks are fine) or put `cacheback` on your `PATH`.
+- Sizes are from the scan; already removed items are skipped.
 
 ## Notes
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # The tool name is a literal string with shell metacharacters.
 # asdf/SDKMAN tool dirs whose names are not plain words are skipped: the name is part of the
-# hint template, so it never reaches a printed hint or a -t command that cacheback-clean runs.
+# hint template, so it never reaches a printed hint or a command the delete checklist runs.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 tool='x;touch PWNED $y'

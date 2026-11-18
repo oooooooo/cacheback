@@ -4,25 +4,22 @@ Notes for agents/developers continuing work on `cacheback`.
 
 ## What it is
 
-`cacheback` is a **read-only** bash script that lists deletable caches and old
-tool versions on **macOS** and **Linux / WSL (Ubuntu)**, each with a suggested cleanup
-command. It is intended to be published (English only).
-
-Two scripts:
-
-- `cacheback` — the scanner/report. **Read-only.**
-- `cacheback-clean` — interactive checklist that deletes what the user selects. It gets
-  its items from `cacheback -t` (machine-readable output) and is the **only** place
-  where anything is deleted.
+`cacheback` is a single bash script that lists deletable caches and old tool versions on
+**macOS** and **Linux / WSL (Ubuntu)**, each with a suggested cleanup command, and then
+offers to delete the ones the user picks. It is intended to be published (English only).
 
 Hard rules:
 
-- **`cacheback` never deletes anything.** It only measures and prints hints.
-  Only run read-only / dry-run tool commands (`brew cleanup -n`, `mise prune --dry-run`,
-  `apt-get -s autoremove`, `uv python dir`, ...).
-- **`cacheback-clean` deletes only after explicit selection + a `[y/N]` confirmation.**
-  Nothing pre-selected. `rm` / `rmc` targets must be strictly inside `$HOME` (checked by
-  `safe_path`). No `sudo` commands are offered.
+- **The scan and report never delete anything.** Only run read-only / dry-run tool
+  commands (`brew cleanup -n`, `mise prune --dry-run`, `apt-get -s autoremove`,
+  `uv python dir`, ...).
+- **Deleting happens only after three explicit steps**: the user answers `y` to
+  "Delete some of these now?", selects items in the checklist (nothing preselected), and
+  answers `y` to the final confirmation. The prompt appears only when stdin and stdout are
+  terminals, `TERM` is set and not `dumb`, and neither `-n` nor `-t` is given; otherwise
+  nothing is deleted and no temp file is written.
+- `rm` / `rmc` targets must be strictly inside `$HOME` (`safe_path`, checked when loading
+  the checklist and again before deleting). No `sudo` commands are offered.
 - **No personal data** in the script (no usernames, hostnames, project names). Use `$HOME`.
 - English for code, comments and output.
 
@@ -35,8 +32,8 @@ Hard rules:
 ./cacheback -p ~/src                    # also scan project trees (node_modules, target, .venv, ...); repeatable
 ./cacheback -h                          # help (printed from the leading header comment)
 CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on a Mac)
-./cacheback -t                          # machine-readable records (for cacheback-clean)
-./cacheback-clean [-m MB] [-p DIR]      # interactive checklist; deletes after y/N
+./cacheback -n                          # report only, never ask to delete
+./cacheback -t                          # machine-readable records only
 ```
 
 ## Structure (top to bottom)
@@ -53,10 +50,13 @@ CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on 
 6. Optional project scan (`-p`).
 7. Largest directories (skipped with `-q`), then notes (Full Disk Access, sudo, WSL VHDX).
 
-### `-t` mode (interface to cacheback-clean)
+### Records (`-t` output and the delete checklist)
 
-`-t` implies `-q`, redirects normal output to `/dev/null` and writes records to fd 3
-(the original stdout) via `emit`:
+`emit` writes one record per deletable item to fd 3. With `-t` (implies `-q`), fd 3 is
+the original stdout and the report goes to `/dev/null`. When the delete prompt will be
+shown, fd 3 is a `mktemp` file that the checklist reads after the report (sorted by size,
+one per action, paths outside `$HOME` dropped) and removes right away; an EXIT trap also
+removes it. Otherwise fd 3 is `/dev/null`.
 
 ```
 KB <TAB> LEVEL <TAB> KIND <TAB> TARGET <TAB> LABEL
@@ -70,6 +70,11 @@ KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
 - Old versions: `rm -f/-rf @P@`, `nvm uninstall`, `sdk uninstall` (shell functions) → `rm`;
   other hints → `cmd` with `@P@`/`@N@` quoted by `qword` (via `fill`).
 - mise / Homebrew / simulators: `cmd` with KB 0. Project scan: `rm`, level `project`.
+  "Other items" rows: `rm`, level `review`; the loop counts to 15 itself (not `head`),
+  so only rows that were shown are recorded even when SIGPIPE is ignored.
+- When the prompt will be shown, the scan runs with stdin from `/dev/null` (tools such as
+  `mise` may prompt or read stdin) and the terminal is restored for the prompt; `stty`
+  state is saved and restored on exit (bash 3.2 can leave `-echo` after a trap in `read -s`).
 - Known caches print one line per item, the cleanup hint in place of the description
   (the description is used only in `-t` labels). "Other items" rows get
   `rm -rf <qpath>` (names that `read` mangles, e.g. a trailing space, get no row).
@@ -133,8 +138,8 @@ How "current" is detected:
 - Display paths via `short()` (uses `$TILDE` variable; bash 5 may tilde-expand a literal
   `~` in `${var/pat/~}`). Old-version and "Other items" commands use `qpath`: `~/`
   plus the single-quoted rest (`"~/..."` does not expand; `%q` leaves `#`, a zsh glob).
-  `-t` TARGETs keep full paths. `-t` cmd records are run by `cacheback-clean` via
-  `bash -c`, so never put an unquoted name into a hint template; asdf/SDKMAN tool names
+  Record TARGETs keep full paths. `cmd` records are run with `bash -c` by the delete
+  checklist, so never put an unquoted name into a hint template; asdf/SDKMAN tool names
   are part of the template and are skipped unless they are plain words. `emit` drops
   records whose fields contain a tab or newline.
 - `shopt -u patsub_replacement` at the top: bash 5.2 otherwise rewrites `&` and `\`
@@ -147,8 +152,8 @@ How "current" is detected:
 ## Testing
 
 ```
-# cacheback-clean: test in a sandbox (fake cacheback emitting records, HOME=<tmp dir>),
-# driven by expect; or run for real and quit with q / answer n.
+# The delete flow is tested with CB_ASSUME_TTY=1 (tests/test_interactive.sh), which lets
+# keystrokes be piped in; for a real run, answer n or press q.
 
 tests/run.sh                            # all tests/test_*.sh (sandbox HOME, stubbed tools)
 /bin/bash -n cacheback && bash -n cacheback   # syntax on bash 3.2 and 5.x

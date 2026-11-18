@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # stub scripts are written with literal $ variables.
+# Edge cases of the delete flow: scan tools never read the user's keys, "Other items" records
+# stop at the 15 rows shown even when SIGPIPE is ignored, and Ctrl-C while deleting says so.
+CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
+unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
+  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY
+fail=0
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/.npm/_npx"; head -c 3000000 /dev/zero > "$T/.npm/_npx/a"
+env_run() { (cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$@"); }
+
+# A scan tool that reads stdin must not eat the keys meant for the prompt.
+printf '#!/bin/sh\ncat > "$HOME/mise-stdin"\n' > "$T/bin/mise"; chmod +x "$T/bin/mise"
+printf 'n\n' | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 >/dev/null 2>&1
+[ -s "$T/mise-stdin" ] && { echo "FAIL: mise read the user's input"; fail=1; }
+rm -f "$T/bin/mise"
+
+# 20 unlisted ~/.cache dirs: 15 are shown, so at most 15 are recorded, with SIGPIPE ignored.
+for i in $(seq 1 20); do mkdir -p "$T/.cache/u$i"; head -c $((1100000 + i * 1000)) /dev/zero > "$T/.cache/u$i/a"; done
+n=$(env_run bash -c 'trap "" PIPE; exec "$0" -t -m 1' "$CB" | grep -c 'not a known cache')
+[ "$n" -eq 15 ] || { echo "FAIL: $n Other-items records, want 15"; fail=1; }
+rm -rf "$T/.cache"
+
+# Ctrl-C while a selected command runs: the user is told deleting stopped.
+printf '#!/bin/sh\nsleep 5\n' > "$T/bin/npm"; chmod +x "$T/bin/npm"
+out=$T/out; ( printf 'y\n yy\n'; sleep 10 ) | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 > "$out" 2>&1 &
+sleep 4; pkill -INT -f "$CB -q -m 1" 2>/dev/null; wait 2>/dev/null
+grep -q 'Interrupted.*in progress may be partly deleted' "$out" || { echo "FAIL: no message after Ctrl-C while deleting"; tail -3 "$out"; fail=1; }
+
+[ $fail -eq 0 ] && echo PASS
+exit $fail
