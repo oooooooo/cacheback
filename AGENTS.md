@@ -106,7 +106,7 @@ Not yet verified on a real WSL/Ubuntu machine — do that before publishing.
 
 - [ ] Run on real WSL (Ubuntu): check `/var/*` entries, snap, `apt-get -s autoremove`,
       `~/.vscode-server` detection, WSL note.
-- [ ] Add LICENSE (e.g. MIT) and a README before publishing.
+- [x] Add LICENSE (MIT) and README.
 - [x] `grouped_old` results were missing from "Old versions total" (piped loop) — fixed with a here-string.
 - [ ] Homebrew: `brew cleanup -n` line format (`Would remove`) not verified when items exist.
 - [ ] Ideas not implemented yet (from a Codex review): simulator runtime images
