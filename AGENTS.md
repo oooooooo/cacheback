@@ -47,7 +47,8 @@ CB_OS=linux ./cacheback                 # force the Linux branch (smoke test on 
 3. Target lists as heredocs, one entry per line: `path|description|cleanup hint`
    - `COMMON` (both OSes), `MAC`, `LINUX`. Nonexistent paths are skipped automatically.
 4. **Known caches** section (threshold-based), then the children of `~/Library/Caches`
-   and/or `~/.cache` not already listed there ("Other items"), then `docker system df`.
+   and/or `~/.cache` not already listed there ("Other items"), then Docker rows
+   (reclaimable size per type from `docker system df`, each with its prune command).
 5. **Old versions** section (size-independent) — see below.
 6. Optional project scan (`-p`).
 7. Largest directories (skipped with `-q`), then notes (Full Disk Access, sudo, WSL VHDX).
@@ -83,7 +84,11 @@ KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
     among the real entries (an `ls` line can be a fragment of a name with a newline).
   - HINT placeholders: `@P@` = shell-safe path (`qpath`; `-t` uses the full path),
     `@N@` = shell-safe entry name (`qword`). `fill` substitutes them in one pass, so a
-    name containing `@N@` stays literal.
+    name containing `@N@` stays literal. `@E@` becomes `--` plus a space when the name
+    starts with `-`, so the tool does not read it as an option; put it before `@N@` only for tools
+    that accept `--` (checked: fnm, rustup, uv via clap; asdf 0.16+ via urfave/cli v3).
+    pyenv/rbenv reject `-` names and do not accept `--`: such entries get no command.
+    `newest` ignores names not starting alphanumeric (`sort -V` ranks `-x` highest).
   - LEVEL: `old` (superseded; current is detected) or `review` (may still be needed).
   - Adds to `OLD_TOTAL` / `OLD_COUNT`, so always call it in the current shell — never
     inside a piped `while` loop (that runs in a subshell and loses the totals). Feed loops

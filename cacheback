@@ -315,9 +315,27 @@ done
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   echo
-  hdr "=== Docker (docker system df) ==="
-  docker system df 2>/dev/null | sed 's/^/  /'
-  echo "  -> $(cmd "docker system prune") (add -a --volumes to also remove unused images/volumes)"
+  hdr "=== Docker (reclaimable, from docker system df) ==="
+  DDF=$(docker system df --format '{{.Type}}|{{.TotalCount}}|{{.Active}}|{{.Size}}|{{.Reclaimable}}' 2>/dev/null)
+  # CLIs without these --format fields (e.g. Podman's docker shim) get the plain table.
+  [ -n "$DDF" ] || docker system df 2>/dev/null | sed 's/^/  /'
+  [ -z "$DDF" ] || while IFS='|' read -r ty total active size recl; do
+      # Docker prints decimal units (kB = 1000 B); convert to KiB like du.
+      kb=$(printf '%s\n' "${recl%% *}" | awk '{ n = $1 + 0; u = $1; sub(/^[0-9.]+/, "", u)
+        m = 1; if (u == "kB") m = 1e3; else if (u == "MB") m = 1e6; else if (u == "GB") m = 1e9
+        else if (u == "TB") m = 1e12; else if (u == "PB") m = 1e15; else if (u == "EB") m = 1e18
+        printf "%d", n * m / 1024 + 0.5 }')
+      # The prune that frees what docker counts as reclaimable for that type.
+      dnote=""
+      case $ty in
+        Images)          c="docker image prune -a" ;;
+        Containers)      c="docker container prune" ;;
+        "Local Volumes") c="docker volume prune -a"; dnote="also named volumes; Docker 23+" ;;
+        "Build Cache")   c="docker builder prune" ;;
+        *)               c="docker system prune" ;;
+      esac
+      row "${kb:-0}" "$ty: $total total, $active active ($size used)" "$c" "$dnote"
+    done <<< "$DDF"
 fi
 
 # ============================================================================
@@ -334,7 +352,8 @@ resolve_keep() { # names spec dir filter -> newline-separated keep list
   [ -n "$spec" ] || spec=newest
   for w in $spec; do
     case $w in
-      newest) printf '%s\n' "$names" | sort -V | tail -1 ;;
+      # sort -V ranks names like "-x" above real versions; prefer names starting alphanumeric.
+      newest) { printf '%s\n' "$names" | grep -E '^[[:alnum:]]' || printf '%s\n' "$names"; } | sort -V | tail -1 ;;
       mtime)  # Picked from NAMES (real entries), not a fresh ls that may contain fake lines.
               local n best=""
               while IFS= read -r n; do
@@ -346,13 +365,16 @@ resolve_keep() { # names spec dir filter -> newline-separated keep list
   done
 }
 
-fill() { # template path name -> template with @P@/@N@ replaced in one pass
-  local t=$1 out="" pre
+fill() { # template qpath qname rawname -> template with @P@/@N@/@E@ replaced in one pass
+  local t=$1 out="" pre eo=""
+  # @E@ ends option parsing for a name starting with "-"; plain names keep the old command.
+  # Checked on the raw name: qword may have wrapped it in quotes.
+  case $4 in -*) eo="-- " ;; esac
   while :; do
-    pre=${t%%@[PN]@*}
+    pre=${t%%@[PNE]@*}
     [ "$pre" = "$t" ] && break
     # Substituted text is appended to out, never rescanned, so a name containing @N@ stays literal.
-    case ${t:${#pre}:3} in @P@) out+=$pre$2 ;; *) out+=$pre$3 ;; esac
+    case ${t:${#pre}:3} in @P@) out+=$pre$2 ;; @E@) out+=$pre$eo ;; *) out+=$pre$3 ;; esac
     t=${t:$((${#pre} + 3))}
   done
   printf '%s' "$out$t"
@@ -361,7 +383,7 @@ fill() { # template path name -> template with @P@/@N@ replaced in one pass
 old_versions() {
   local label=$1 dir=$2 spec=$3 hint=$4 level=$5 filter=${6:-.}
   [ -d "$dir" ] || return 0
-  local names keep n p kb h line out="" cnt=0 tot=0
+  local names keep n p kb h line nocmd out="" cnt=0 tot=0
   names=$(LS -1 "$dir" 2>/dev/null | grep -Ev '^(current|default|latest|stable)$' | grep -E -- "$filter")
   # ls splits a name containing a newline into lines that are not entries; such a fake
   # "newest" would push the real newest out of the keep list.
@@ -378,7 +400,10 @@ old_versions() {
     [ -n "$n" ] || continue
     printf '%s\n' "$keep" | grep -Fxq -- "$n" && continue
     p="$dir/$n"; kb=$(sizekb "$p"); kb=${kb:-0}
-    h=$(fill "$hint" "$(qpath "$p")" "$(qword "$n")")
+    h=$(fill "$hint" "$(qpath "$p")" "$(qword "$n")" "$n")
+    # Without @E@ the tool would read a "-" name as an option (pyenv/rbenv reject it anyway).
+    nocmd=0
+    case $n in -*) case $hint in *@E@*) ;; *@N@*) nocmd=1; h="" ;; esac ;; esac
     line=$(row "$kb" "$(short "$p")" "$h")$'\n'
     out+=$line; cnt=$((cnt + 1)); tot=$((tot + kb))
     if [ "$TSV" -eq 1 ]; then
@@ -386,7 +411,8 @@ old_versions() {
         # nvm and sdk are shell functions (not runnable from a script); their versions are plain dirs.
         "rm -f @P@"|"rm -rf @P@"|"nvm uninstall @N@"|"sdk uninstall "*)
           emit "$kb" "$level" rm "$p" "$(short "$p") - $label" ;;
-        *) h=$(fill "$hint" "$(qword "$p")" "$(qword "$n")")
+        *) [ "$nocmd" -eq 1 ] && continue
+          h=$(fill "$hint" "$(qword "$p")" "$(qword "$n")" "$n")
           emit "$kb" "$level" cmd "$h" "$(short "$p") - $label: $h" ;;
       esac
     fi
@@ -459,7 +485,7 @@ fi
 for FD in "${FNM_DIR:-}" "$AS/fnm" "$H/.local/share/fnm" "$H/.fnm"; do
   [ -n "$FD" ] && [ -d "$FD/node-versions" ] || continue
   d=$(link_target "$FD/aliases/default" | sed -E 's|.*/node-versions/([^/]+).*|\1|')
-  old_versions "fnm (also check .node-version/.nvmrc)" "$FD/node-versions" "newest $d $(node -v 2>/dev/null)" "fnm uninstall @N@" review
+  old_versions "fnm (also check .node-version/.nvmrc)" "$FD/node-versions" "newest $d $(node -v 2>/dev/null)" "fnm uninstall @E@@N@" review
 done
 
 # pyenv / rbenv — keep the global version file entries and the newest.
@@ -473,7 +499,7 @@ RH=${RUSTUP_HOME:-$H/.rustup}
 if [ -d "$RH/toolchains" ]; then
   RD=$(rustup default 2>/dev/null | awk '{print $1}')
   [ -n "$RD" ] || RD=$(sed -n 's/^default_toolchain *= *"\(.*\)"/\1/p' "$RH/settings.toml" 2>/dev/null)
-  old_versions "rustup (also check rust-toolchain.toml)" "$RH/toolchains" "${RD:-newest}" "rustup toolchain uninstall @N@" review
+  old_versions "rustup (also check rust-toolchain.toml)" "$RH/toolchains" "${RD:-newest}" "rustup toolchain uninstall @E@@N@" review
 fi
 
 # asdf — keep versions in ~/.tool-versions and the newest per tool.
@@ -484,7 +510,7 @@ for t in "$AD"/installs/*/; do
   # The tool name is part of the hint template; skip names that are not plain words.
   case $tn in *[!A-Za-z0-9._+-]*) continue ;; esac
   v=$(awk -v t="$tn" '$1==t{$1=""; print}' "$H/.tool-versions" 2>/dev/null)
-  old_versions "asdf $tn (also check .tool-versions)" "${t%/}" "newest $v" "asdf uninstall $tn @N@" review
+  old_versions "asdf $tn (also check .tool-versions)" "${t%/}" "newest $v" "asdf uninstall $tn @E@@N@" review
 done
 
 # SDKMAN — keep the "current" symlink target.
@@ -499,7 +525,7 @@ done
 # uv-managed Python
 if command -v uv >/dev/null 2>&1; then
   UVP=$(uv python dir 2>/dev/null)
-  old_versions "uv Python (check projects' .python-version / venvs)" "$UVP" newest "uv python uninstall @N@" review '^c?python|^pypy'
+  old_versions "uv Python (check projects' .python-version / venvs)" "$UVP" newest "uv python uninstall @E@@N@" review '^c?python|^pypy'
 fi
 
 # Gradle
