@@ -161,12 +161,13 @@ Tests build a throwaway `HOME` with `mktemp -d` and replace tools (`brew`, `asdf
 with stubs that print their arguments, so printed and `-t` commands are checked by
 running them. Write the test first and see it fail for the expected reason.
 
-Not yet verified on a real WSL/Ubuntu machine — do that before publishing.
+Run on real WSL2 (Ubuntu) as well as macOS before publishing.
 
 ## Status / TODO
 
-- [ ] Run on real WSL (Ubuntu): check `/var/*` entries, snap, `apt-get -s autoremove`,
-      `~/.vscode-server` detection, WSL note.
+- [x] Run on real WSL2 (Ubuntu): `/var/*` entries, `~/.cursor-server` detection and the
+      WSL note work. Not yet seen with items present: disabled snap revisions,
+      `apt-get -s autoremove` removals, `~/.vscode-server`.
 - [x] Add LICENSE (MIT) and README.
 - [x] `grouped_old` results were missing from "Old versions total" (piped loop) — fixed with a here-string.
 - [ ] Homebrew: `brew cleanup -n` line format (`Would remove`) not verified when items exist.
