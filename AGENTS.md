@@ -163,6 +163,37 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
 - [x] Removed the "Old versions" section: a Codex review found that the
       in-use version could be offered (wrong groups, other roots, tool
       commands that delete more than shown).
+- [ ] Wrong-deletion bugs found by Codex and Claude Code on 2026-11-20
+      (reproduced in sandboxes unless marked; fix with a test first):
+  - [ ] Empty or relative `HOME`: `safe_path` accepts any absolute path.
+  - [ ] Unusual `XDG_CACHE_HOME` (`$HOME`, `~/Library`, outside `$HOME`,
+        relative, containing `|`): "Other items" offers `~/Documents`,
+        iCloud Drive or JetBrains Local History, and prints `rm` for paths
+        outside `$HOME`.
+  - [ ] Parent symlinks: `~/.cache` (or a parent swapped after the scan)
+        pointing outside `$HOME` lets the checklist delete outside files.
+  - [ ] "Other items" reads `du` output by line: `tool` (trailing space) is
+        measured but `tool` is deleted. Use NUL-delimited paths.
+  - [ ] "Other items" offers Android Studio's Local History
+        (`~/.cache/Google`, `~/Library/Caches/Google`) and Corepack's
+        installed package managers (`~/.cache/node`).
+  - [ ] `LISTED` holds only known paths above the threshold, so a known
+        child can become an "Other items" `rm` (not reproduced; timing).
+  - [ ] `-p` matches names only: `~/Applications/*.app`, conda, Homebrew,
+        `~/go/pkg/mod` and `src/docs/target` (no project marker) are offered.
+        Land marker gating (docs/candidates.md section 0).
+  - [ ] `cmd` records run in the caller's directory and are not bound to the
+        measured path (`npm_config_cache`, `.npmrc`, Yarn Berry project
+        cache, NuGet `all`); dedup by command hides the other paths.
+  - [ ] Printed Docker commands `docker volume prune -a` and
+        `docker container prune` can delete database volumes and container
+        data (not emitted as records).
+  - [ ] `~/.m2/repository` as a whole can hold locally installed artifacts
+        that are not re-downloadable.
+  - [ ] Playwright/Puppeteer `rm` ignores "(if unused)"; they are browser
+        builds pinned per tool version.
+  - [ ] `rmc` deletes hidden entries while the confirmation shows `/*`.
+  - [ ] `-t` emits `rm` records outside `$HOME`.
 - [ ] Ideas not implemented yet (from a Codex review): `$TMPDIR` /
       `DARWIN_USER_CACHE_DIR` on macOS, Docker buildx builders
       (`docker buildx du`).
