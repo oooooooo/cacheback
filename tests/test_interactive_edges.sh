@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # stub scripts are written with literal $ variables.
-# Edge cases of the delete flow: scan tools never read the user's keys, "Other items" records
+# Edge cases of the delete flow: scan tools (docker) never read the user's keys, "Other items" records
 # stop at the 15 rows shown even when SIGPIPE is ignored, and Ctrl-C while deleting says so.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
@@ -11,10 +11,12 @@ mkdir -p "$T/bin" "$T/.npm/_npx"; head -c 3000000 /dev/zero > "$T/.npm/_npx/a"
 env_run() { (cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$@"); }
 
 # A scan tool that reads stdin must not eat the keys meant for the prompt.
-printf '#!/bin/sh\ncat > "$HOME/mise-stdin"\n' > "$T/bin/mise"; chmod +x "$T/bin/mise"
-printf 'n\n' | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 >/dev/null 2>&1
-[ -s "$T/mise-stdin" ] && { echo "FAIL: mise read the user's input"; fail=1; }
-rm -f "$T/bin/mise"
+printf '#!/bin/sh\n[ "$1" = info ] && cat > "$HOME/docker-stdin"\nexit 0\n' > "$T/bin/docker"; chmod +x "$T/bin/docker"
+out=$(printf 'n\n' | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 2>&1)
+[ -e "$T/docker-stdin" ] || { echo "FAIL: docker stub was not run"; fail=1; }
+[ -s "$T/docker-stdin" ] && { echo "FAIL: docker read the user's input"; fail=1; }
+printf '%s\n' "$out" | grep -q '^Delete some of these now? \[y/N\] Nothing was deleted\.$' || { echo "FAIL: the prompt did not get the user's n"; fail=1; }
+rm -f "$T/bin/docker" "$T/docker-stdin"
 
 # 20 unlisted ~/.cache dirs: 15 are shown, so at most 15 are recorded, with SIGPIPE ignored.
 for i in $(seq 1 20); do mkdir -p "$T/.cache/u$i"; head -c $((1100000 + i * 1000)) /dev/zero > "$T/.cache/u$i/a"; done

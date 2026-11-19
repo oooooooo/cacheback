@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cacheback — Find deletable caches and old tool versions (macOS / Linux / WSL).
+# cacheback — Find deletable caches (macOS / Linux / WSL).
 #
 # Prints what it finds, sorted by size, with a suggested cleanup command for each item.
 # Then, in a terminal, it asks "Delete some of these now? [y/N]". On y, pick items in a
@@ -8,12 +8,11 @@
 #
 # Checklist keys: up/down or j/k move, space select, a all/none, y delete selected, q quit
 #
-# Old versions are tagged per group (or in the size column of lines without a size):
-#   [old]     superseded version; the current/active one is detected and kept
-#   [review]  probably unused, but projects or devices may still need it — check first
+# Installed tool versions (Node, Python, SDKs, ...) are never offered: which one is still in
+# use cannot be told reliably. Their folders show up with a hint for the tool that manages them.
 #
 # Usage:
-#   cacheback                   known caches (>= 100 MB) + old versions (any size) + largest dirs
+#   cacheback                   known caches (>= 100 MB) + largest dirs
 #   cacheback -m 500            size threshold for the cache list, in MB (default 100)
 #   cacheback -q                quick: skip the "largest directories" scan
 #   cacheback -p ~/src          also scan project trees for node_modules, target, .next, .venv, ...
@@ -65,10 +64,9 @@ AS="$L/Application Support"
 C=${XDG_CACHE_HOME:-$HOME/.cache}
 TILDE='~'
 
-# Bypass aliases/functions such as du=dust, df=duf, ls=eza.
+# Bypass aliases/functions such as du=dust, df=duf.
 DU() { command du "$@"; }
 DF() { command df "$@"; }
-LS() { command ls "$@"; }
 
 human() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if (k>=1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
 sizekb() { DU -sk "$1" 2>/dev/null | tail -1 | awk '{print $1}'; }
@@ -100,24 +98,17 @@ hsize() {
 cmd() { printf '%s%s%s' "$C_CYN" "$1" "$C_RST"; }        # suggested command
 hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }      # section header
 # One item: SIZE  TEXT -> CMD  (NOTE), with the same columns in every section.
-# SIZE: KB, or old/review to show the level where no size is known.
 # CMD is colored as a runnable command, so anything else goes into NOTE.
-row() { # size text [cmd] [note]
-  local s
-  case $1 in
-    old|review) printf -v s '%8s' "[$1]"; s=$(tag "$1" "$s") ;;
-    *) s=$(hsize "$1") ;;
-  esac
+row() { # kb text [cmd] [note]
+  local s; s=$(hsize "$1")
   if [ -n "${3:-}" ]; then printf "%s  %-55s -> %s%s\n" "$s" "$2" "$(cmd "$3")" "${4:+  ($4)}"
   else printf "%s  %s\n" "$s" "$2"; fi
 }
-tag() { # level [padded text] -> colored "[level]"
-  local c=$C_YEL; [ "$1" = old ] && c=$C_DIM; printf '%s%s%s' "$c" "${2:-[$1]}" "$C_RST"; }
 
 # --- Records of deletable items: -t output, and the checklist after the report ---
 # One record per deletable item is written to fd 3:
 #   KB <TAB> LEVEL <TAB> KIND <TAB> TARGET <TAB> LABEL
-#   LEVEL: cache | old | review | project
+#   LEVEL: cache | review | project
 #   KIND:  rm  = delete the path TARGET;  rmc = delete the contents of TARGET;
 #          cmd = run the shell command TARGET (KB 0 = size unknown)
 # Only items with a mechanical cleanup are emitted; "quit the app first" style hints are not.
@@ -145,7 +136,7 @@ elif [ "$NOPROMPT" -eq 0 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ] && is_te
   trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
   [ -t 0 ] && STTY_SAVED=$(stty -g 2>/dev/null)
   exec 3>"$REC"
-  # Tools run during the scan (mise, brew, ...) may prompt or read stdin; keep the user's
+  # Tools run during the scan (docker, ...) may prompt or read stdin; keep the user's
   # keys for our prompt by giving the scan /dev/null and restoring stdin afterwards.
   exec 4<&0 0</dev/null
 else
@@ -157,17 +148,18 @@ emit() {
   printf '%s\t%s\t%s\t%s\t%s\n' "$@" >&3
 }
 # Commands from the target lists that are safe to run as-is (user-level, no sudo).
+# Not here: commands that remove old versions (gem cleanup, brew cleanup, vagrant box prune),
+# since a version still in use cannot be told apart reliably.
 cache_kind() { # path hint -> rm | rmc | cmd | (empty: not offered for deletion)
-  local sp; sp=$(short "$1")
+  local sp qp; sp=$(short "$1"); qp=$(qpath "$1")
   case $2 in
-    "rm -rf $sp"|"rm -rf $sp "*) echo rm ;;
+    "rm -rf $sp"|"rm -rf $sp "*|"rm -rf $qp"|"rm -rf $qp "*) echo rm ;;
     "rm -rf $sp/*")             echo rmc ;;
     "npm cache clean --force"|"npm cache npx rm --force"|"yarn cache clean"|"pnpm store prune"|\
     "bun pm cache rm"|\
     "uv cache clean"|"python -m pip cache purge"|"ccache --clear"|"go clean -modcache"|\
     "go clean -cache"|"dotnet nuget locals all --clear"|"composer clear-cache"|\
-    "pod cache clean --all"|"gem cleanup"|"brew cleanup --prune=all"|"trivy clean --all"|\
-    "vagrant box prune"|"docker buildx prune")
+    "pod cache clean --all"|"trivy clean --all"|"docker buildx prune")
                                 echo cmd ;;
   esac
 }
@@ -189,24 +181,24 @@ $H/.yarn/berry/cache|Yarn cache|yarn cache clean
 $H/.pnpm-store|pnpm store|pnpm store prune
 $H/.local/share/pnpm|pnpm store / global|pnpm store prune
 $H/.bun/install/cache|bun cache|bun pm cache rm
-$H/.local/share/mise|mise tool installs (in use)|mise prune --dry-run; remove unused languages with mise uninstall
-$H/.local/share/claude/versions|Claude Code versions|see "Old versions" below
-$H/.local/share/cursor-agent/versions|Cursor Agent versions|see "Old versions" below
+$H/.local/share/mise|mise tool installs|mise ls; mise uninstall <tool>@<version>
+$H/.local/share/claude/versions|Claude Code versions|~/.local/bin/claude links to the version in use
+$H/.local/share/cursor-agent/versions|Cursor Agent versions|~/.local/bin/cursor-agent links to the version in use
 $C|User cache dir (breakdown below)|review contents
-$C/puppeteer|Puppeteer browsers|rm -rf $(short "$C")/puppeteer if unused
+$C/puppeteer|Puppeteer browsers|rm -rf $(qpath "$C/puppeteer") (if unused)
 $C/uv|uv cache|uv cache clean
 $C/pip|pip cache|python -m pip cache purge
 $C/pypoetry|Poetry cache|poetry cache clear PyPI --all (keep virtualenvs/)
 $C/huggingface|Hugging Face models|huggingface-cli delete-cache
 $C/ccache|ccache|ccache --clear
-$C/sccache|sccache|stop builds, then rm -rf $(short "$C")/sccache
+$C/sccache|sccache|stop builds, then rm -rf $(qpath "$C/sccache")
 $C/bazel|Bazel output base|bazel clean --expunge (per workspace)
 $H/.ccache|ccache (legacy dir)|ccache --clear
-$H/.rustup/toolchains|rustup toolchains|see "Old versions" below
+$H/.rustup/toolchains|rustup toolchains|rustup toolchain list; rustup toolchain uninstall <toolchain>
 $H/.cargo/registry|Cargo registry|cargo cache -a (cargo-cache) or rm -rf ~/.cargo/registry
 $H/go/pkg/mod|Go module cache|go clean -modcache
 $H/.gradle/caches|Gradle caches|rm -rf ~/.gradle/caches
-$H/.gradle/wrapper/dists|Gradle wrapper distributions|see "Old versions" below
+$H/.gradle/wrapper/dists|Gradle wrapper distributions|projects use the version in their gradle-wrapper.properties
 $H/.m2/repository|Maven repository|rm -rf ~/.m2/repository (re-downloaded)
 $H/.nuget/packages|NuGet packages|dotnet nuget locals all --clear
 $H/.local/share/NuGet|NuGet HTTP/plugin cache|dotnet nuget locals all --clear
@@ -217,14 +209,14 @@ $H/anaconda3/pkgs|Conda package cache|conda clean --tarballs --index-cache --log
 $H/.composer/cache|Composer cache|composer clear-cache
 $H/.cocoapods|CocoaPods|pod cache clean --all
 $H/.android|Android AVDs / config|delete unused AVDs in Android Studio
-$H/.nvm/versions|nvm Node versions|see "Old versions" below
-$H/.pyenv/versions|pyenv Python versions|see "Old versions" below
-$H/.rbenv/versions|rbenv Ruby versions|see "Old versions" below
-$H/.sdkman/candidates|SDKMAN candidates|see "Old versions" below
-$H/.gem|RubyGems|gem cleanup
+$H/.nvm/versions|nvm Node versions|nvm ls; nvm uninstall <version>
+$H/.pyenv/versions|pyenv Python versions|pyenv versions; pyenv uninstall <version>
+$H/.rbenv/versions|rbenv Ruby versions|rbenv versions; rbenv uninstall <version>
+$H/.sdkman/candidates|SDKMAN candidates|sdk list <candidate>; sdk uninstall <candidate> <version>
+$H/.gem|RubyGems|gem list; gem uninstall <gem> --version <version>
 $H/.colima|Colima VMs|colima delete (removes the VM)
 $H/.ollama/models|Ollama models|ollama rm <model>
-$H/.vagrant.d/boxes|Vagrant boxes|vagrant box prune
+$H/.vagrant.d/boxes|Vagrant boxes|vagrant box list; vagrant box remove <box> --box-version <version>
 $H/.terraform.d/plugin-cache|Terraform plugin cache|rm -rf ~/.terraform.d/plugin-cache/*
 $H/.aws/cli/cache|AWS CLI cache|rm -rf ~/.aws/cli/cache
 EOF
@@ -234,11 +226,12 @@ MAC=$(cat <<EOF
 $H/.Trash|Trash|Empty the Trash in Finder
 $L/Caches|App caches (breakdown below)|quit the app, then delete its folder (regenerated)
 $L/Caches/Yarn|Yarn cache|yarn cache clean
-$L/Caches/Homebrew|Homebrew cache|brew cleanup --prune=all
+$L/Caches/Homebrew|Homebrew cache|rm -rf ~/Library/Caches/Homebrew
+$L/Caches/JetBrains|JetBrains caches (incl. Local History)|in the IDE: Help > Delete Leftover IDE Directories
 $L/Caches/go-build|Go build cache|go clean -cache
 $L/Caches/aws|AWS CLI cache|rm -rf ~/Library/Caches/aws
 $L/Caches/trivy|Trivy vulnerability DB|trivy clean --all
-$L/Caches/ms-playwright|Playwright browsers|rm -rf ~/Library/Caches/ms-playwright if unused
+$L/Caches/ms-playwright|Playwright browsers|rm -rf ~/Library/Caches/ms-playwright (if unused)
 $L/Caches/pip|pip cache|python -m pip cache purge
 $L/Caches/pypoetry|Poetry cache|poetry cache clear PyPI --all (keep virtualenvs/)
 $L/Caches/composer|Composer cache|composer clear-cache
@@ -250,11 +243,11 @@ $L/pnpm/store|pnpm store|pnpm store prune
 $L/Logs|User logs|rm -rf ~/Library/Logs/*
 /Library/Logs/DiagnosticReports|System crash reports|review, then sudo rm the old reports
 /cores|Core dumps|sudo rm -f /cores/core.*
-$L/Android/sdk|Android SDK|see "Old versions" below
+$L/Android/sdk|Android SDK|Android Studio > Settings > Languages & Frameworks > Android SDK
 $L/Developer/Xcode/DerivedData|Xcode DerivedData|rm -rf ~/Library/Developer/Xcode/DerivedData
 $L/Developer/Xcode/Archives|Xcode archives|delete unneeded ones in Xcode Organizer
-$L/Developer/Xcode/iOS DeviceSupport|iOS DeviceSupport|see "Old versions" below
-$L/Developer/CoreSimulator/Devices|iOS simulators|xcrun simctl delete unavailable
+$L/Developer/Xcode/iOS DeviceSupport|iOS DeviceSupport|device symbols; Xcode copies them again when that device connects
+$L/Developer/CoreSimulator/Devices|iOS simulators|Xcode > Window > Devices and Simulators (deletes the app data too)
 $L/Developer/CoreSimulator/Caches|Simulator caches|rm -rf ~/Library/Developer/CoreSimulator/Caches
 $L/Containers/com.docker.docker|Docker Desktop disk|docker system prune -a --volumes (removes images)
 $AS/Code/Cache|VS Code cache|quit VS Code, then delete
@@ -274,25 +267,25 @@ EOF
 LINUX=$(cat <<EOF
 $H/.local/share/Trash|Trash|rm -rf ~/.local/share/Trash/*
 $C/yarn|Yarn cache|yarn cache clean
-$C/Homebrew|Homebrew cache|brew cleanup --prune=all
+$C/Homebrew|Homebrew cache|rm -rf $(qpath "$C/Homebrew")
 $C/go-build|Go build cache|go clean -cache
 $C/trivy|Trivy vulnerability DB|trivy clean --all
-$C/ms-playwright|Playwright browsers|rm -rf $(short "$C")/ms-playwright if unused
+$C/ms-playwright|Playwright browsers|rm -rf $(qpath "$C/ms-playwright") (if unused)
 $C/composer|Composer cache|composer clear-cache
-$C/JetBrains|JetBrains caches|see "Old versions" below
+$C/JetBrains|JetBrains caches (incl. Local History)|in the IDE: Help > Delete Leftover IDE Directories
 $C/mozilla|Firefox cache|quit Firefox, then delete
 $C/google-chrome|Chrome cache|quit Chrome, then delete
-$H/Android/Sdk|Android SDK|see "Old versions" below
-$H/.vscode-server|VS Code Server (WSL/remote)|see "Old versions" below
+$H/Android/Sdk|Android SDK|Android Studio > Settings > Languages & Frameworks > Android SDK
+$H/.vscode-server|VS Code Server (WSL/remote)|server builds and extensions; manage them from VS Code
 $H/.vscode-server/extensions|VS Code Server extensions|uninstall unused extensions
-$H/.cursor-server|Cursor Server (WSL/remote)|see "Old versions" below
+$H/.cursor-server|Cursor Server (WSL/remote)|server builds and extensions; manage them from Cursor
 $H/.local/share/docker|Rootless Docker data|docker system prune -a --volumes (removes images)
 $H/.docker|Docker config / buildx|docker buildx prune
 $H/snap|Snap user data|remove unused snaps
 /var/cache/apt|apt package cache|sudo apt clean
 /var/log/journal|systemd journal|sudo journalctl --vacuum-size=200M
 /var/lib/docker|Docker data (accurate with sudo)|docker system prune -a --volumes (removes images)
-/var/lib/snapd/snaps|Snap revisions|see "Old versions" below
+/var/lib/snapd/snaps|Snap revisions|snap list --all; sudo snap remove <snap> --revision=<rev>
 /var/lib/systemd/coredump|Core dumps|sudo systemd-tmpfiles --clean --prefix=/var/lib/systemd/coredump
 /var/crash|Crash reports|review, then sudo rm /var/crash/*.crash
 /var/tmp|Persistent temp files|sudo systemd-tmpfiles --clean --prefix=/var/tmp
@@ -378,275 +371,24 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 fi
 
 # ============================================================================
-# Old versions — listed regardless of size.
-#   old_versions LABEL DIR KEEP HINT LEVEL [FILTER_REGEX]
-#   KEEP: space-separated names to keep; tokens "newest" (highest by version sort)
-#         and "mtime" (most recently modified) are resolved. Empty KEEP = newest.
-#   HINT: @P@ = shell-safe path (qpath), @N@ = shell-safe entry name (qword).
-OLD_TOTAL=0
-OLD_COUNT=0
-
-resolve_keep() { # names spec dir filter -> newline-separated keep list
-  local names=$1 spec=$2 dir=$3 filter=$4 w
-  [ -n "$spec" ] || spec=newest
-  for w in $spec; do
-    case $w in
-      # sort -V ranks names like "-x" above real versions; prefer names starting alphanumeric.
-      newest) { printf '%s\n' "$names" | grep -E '^[[:alnum:]]' || printf '%s\n' "$names"; } | sort -V | tail -1 ;;
-      mtime)  # Picked from NAMES (real entries), not a fresh ls that may contain fake lines.
-              local n best=""
-              while IFS= read -r n; do
-                { [ -z "$best" ] || [ "$dir/$n" -nt "$dir/$best" ]; } && best=$n
-              done <<< "$names"
-              printf '%s\n' "$best" ;;
-      *)      printf '%s\n' "$w" ;;
-    esac
-  done
-}
-
-fill() { # template qpath qname rawname -> template with @P@/@N@/@E@ replaced in one pass
-  local t=$1 out="" pre eo=""
-  # @E@ ends option parsing for a name starting with "-"; plain names keep the old command.
-  # Checked on the raw name: qword may have wrapped it in quotes.
-  case $4 in -*) eo="-- " ;; esac
-  while :; do
-    pre=${t%%@[PNE]@*}
-    [ "$pre" = "$t" ] && break
-    # Substituted text is appended to out, never rescanned, so a name containing @N@ stays literal.
-    case ${t:${#pre}:3} in @P@) out+=$pre$2 ;; @E@) out+=$pre$eo ;; *) out+=$pre$3 ;; esac
-    t=${t:$((${#pre} + 3))}
-  done
-  printf '%s' "$out$t"
-}
-
-old_versions() {
-  local label=$1 dir=$2 spec=$3 hint=$4 level=$5 filter=${6:-.}
-  [ -d "$dir" ] || return 0
-  local names keep n p kb h line nocmd out="" cnt=0 tot=0
-  names=$(LS -1 "$dir" 2>/dev/null | grep -Ev '^(current|default|latest|stable)$' | grep -E -- "$filter")
-  # ls splits a name containing a newline into lines that are not entries; such a fake
-  # "newest" would push the real newest out of the keep list.
-  # -L keeps dangling version symlinks; sort -u drops a fake line that equals a real name.
-  names=$(while IFS= read -r n; do
-    [ -n "$n" ] && { [ -e "$dir/$n" ] || [ -L "$dir/$n" ]; } && printf '%s\n' "$n"
-  done <<< "$names" | sort -u)
-  [ -n "$names" ] || return 0
-  # Only keep names that actually exist in DIR (drops noise such as unresolved aliases).
-  keep=$(resolve_keep "$names" "$spec" "$dir" "$filter" | grep -v '^$' | sort -u | grep -Fx -- "$names")
-  # Never offer every entry: if the current version was not found, keep the newest.
-  [ -n "$keep" ] || keep=$(resolve_keep "$names" newest "$dir" "$filter")
-  while IFS= read -r n; do
-    [ -n "$n" ] || continue
-    printf '%s\n' "$keep" | grep -Fxq -- "$n" && continue
-    p="$dir/$n"; kb=$(sizekb "$p"); kb=${kb:-0}
-    h=$(fill "$hint" "$(qpath "$p")" "$(qword "$n")" "$n")
-    # Without @E@ the tool would read a "-" name as an option (pyenv/rbenv reject it anyway).
-    nocmd=0
-    case $n in -*) case $hint in *@E@*) ;; *@N@*) nocmd=1; h="" ;; esac ;; esac
-    line=$(row "$kb" "$(short "$p")" "$h")$'\n'
-    out+=$line; cnt=$((cnt + 1)); tot=$((tot + kb))
-    case $hint in
-      # nvm and sdk are shell functions (not runnable from a script); their versions are plain dirs.
-      "rm -f @P@"|"rm -rf @P@"|"nvm uninstall @N@"|"sdk uninstall "*)
-        emit "$kb" "$level" rm "$p" "$(short "$p") - $label" ;;
-      *) [ "$nocmd" -eq 1 ] && continue
-        h=$(fill "$hint" "$(qword "$p")" "$(qword "$n")" "$n")
-        emit "$kb" "$level" cmd "$h" "$(short "$p") - $label: $h" ;;
-    esac
-  done <<< "$names"
-  [ $cnt -gt 0 ] || return 0
-  printf "  %s %s — keeping: %s\n%s" "$(tag "$level")" "$label" "$(printf '%s\n' "$keep" | paste -sd' ' -)" "$out"
-  OLD_TOTAL=$((OLD_TOTAL + tot)); OLD_COUNT=$((OLD_COUNT + cnt))
-}
-
-# grouped_old LABEL DIR MATCH_REGEX STRIP_SED HINT LEVEL
-#   For dirs holding many products/extensions with versions in their names:
-#   groups entries by name-without-version and keeps the newest of each group.
-grouped_old() {
-  local label=$1 dir=$2 match=$3 strip=$4 hint=$5 level=$6 g gesc groups
-  [ -d "$dir" ] || return 0
-  groups=$(LS -1 "$dir" 2>/dev/null | grep -E -- "$match" | sed -E "$strip" | sort | uniq -d)
-  # Use a here-string, not a pipe: a piped while-loop runs in a subshell and
-  # would lose the OLD_TOTAL / OLD_COUNT updates made by old_versions.
-  while IFS= read -r g; do
-    [ -n "$g" ] || continue
-    gesc=$(printf '%s' "$g" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
-    old_versions "$label: $g" "$dir" newest "$hint" "$level" "^${gesc}-?[0-9]"
-  done <<< "$groups"
-}
-
-link_target() { [ -L "$1" ] && readlink "$1"; }
-running() { ps axo command= 2>/dev/null | grep -o -- "$1/[^/ ]*" | sed "s|^$1/||" | sort -u | paste -sd' ' -; }
-
-echo
-hdr "=== Old versions (any size) ==="
-
-# Claude Code — keep the version(s) the launcher points to and any that are running.
-CL_KEEP=""
-for l in "$H/.local/bin/claude" "$(command -v claude 2>/dev/null)"; do
-  t=$(link_target "$l"); [ -n "$t" ] && CL_KEEP="$CL_KEEP $(basename "$t")"
-done
-CL_KEEP="$CL_KEEP $(running claude/versions)"
-old_versions "Claude Code" "$H/.local/share/claude/versions" "${CL_KEEP:-newest}" "rm -f @P@" old
-
-# Cursor Agent — launchers are ~/.local/bin/{agent,cursor-agent}.
-CA_KEEP=""
-for l in "$H/.local/bin/cursor-agent" "$H/.local/bin/agent" "$(command -v cursor-agent 2>/dev/null)"; do
-  t=$(link_target "$l"); [ -n "$t" ] && CA_KEEP="$CA_KEEP $(basename "$(dirname "$t")")"
-done
-CA_KEEP="$CA_KEEP $(running cursor-agent/versions)"
-old_versions "Cursor Agent" "$H/.local/share/cursor-agent/versions" "${CA_KEEP:-newest}" "rm -rf @P@" old
-
-# mise knows which versions any config still references.
-if command -v mise >/dev/null 2>&1; then
-  # Keep only lines naming a tool@version; drop progress/status output.
-  MP=$(mise prune --dry-run 2>&1 | grep -E '[A-Za-z0-9_.:/-]+@[0-9A-Za-z]' | grep -vi 'error' | head -40)
-  if [ -n "$MP" ]; then
-    echo "  $(tag old) mise (mise prune --dry-run)"
-    while IFS= read -r m; do row old "$m"; done <<< "$MP"
-    row old "(all of the above)" "mise prune"
-    emit 0 old cmd "mise prune" "mise: $(printf '%s\n' "$MP" | wc -l | tr -d ' ') unused tool versions (mise prune)"
-  fi
-fi
-
-# nvm — keep the Node on PATH, the default alias and the newest.
-NV=$H/.nvm/versions/node
-if [ -d "$NV" ]; then
-  K="newest $(node -v 2>/dev/null)"
-  a=$(cat "$H/.nvm/alias/default" 2>/dev/null)
-  case $a in v[0-9]*|[0-9]*) K="$K $(LS -1 "$NV" | grep -E "^v${a#v}(\.|$)" | sort -V | tail -1)" ;; esac
-  old_versions "nvm (also check .nvmrc in projects)" "$NV" "$K" "nvm uninstall @N@" review
-fi
-
-# fnm
-for FD in "${FNM_DIR:-}" "$AS/fnm" "$H/.local/share/fnm" "$H/.fnm"; do
-  [ -n "$FD" ] && [ -d "$FD/node-versions" ] || continue
-  d=$(link_target "$FD/aliases/default" | sed -E 's|.*/node-versions/([^/]+).*|\1|')
-  old_versions "fnm (also check .node-version/.nvmrc)" "$FD/node-versions" "newest $d $(node -v 2>/dev/null)" "fnm uninstall @E@@N@" review
-done
-
-# pyenv / rbenv — keep the global version file entries and the newest.
-old_versions "pyenv (also check .python-version)" "${PYENV_ROOT:-$H/.pyenv}/versions" \
-  "newest $(cat "${PYENV_ROOT:-$H/.pyenv}/version" 2>/dev/null | tr '\n' ' ') ${PYENV_VERSION//:/ }" "pyenv uninstall -f @N@" review
-old_versions "rbenv (also check .ruby-version)" "${RBENV_ROOT:-$H/.rbenv}/versions" \
-  "newest $(cat "${RBENV_ROOT:-$H/.rbenv}/version" 2>/dev/null)" "rbenv uninstall -f @N@" review
-
-# rustup — keep the default toolchain.
-RH=${RUSTUP_HOME:-$H/.rustup}
-if [ -d "$RH/toolchains" ]; then
-  RD=$(rustup default 2>/dev/null | awk '{print $1}')
-  [ -n "$RD" ] || RD=$(sed -n 's/^default_toolchain *= *"\(.*\)"/\1/p' "$RH/settings.toml" 2>/dev/null)
-  old_versions "rustup (also check rust-toolchain.toml)" "$RH/toolchains" "${RD:-newest}" "rustup toolchain uninstall @E@@N@" review
-fi
-
-# asdf — keep versions in ~/.tool-versions and the newest per tool.
-AD=${ASDF_DATA_DIR:-$H/.asdf}
-for t in "$AD"/installs/*/; do
-  [ -d "$t" ] || continue
-  tn=$(basename "$t")
-  # The tool name is part of the hint template; skip names that are not plain words.
-  case $tn in *[!A-Za-z0-9._+-]*) continue ;; esac
-  v=$(awk -v t="$tn" '$1==t{$1=""; print}' "$H/.tool-versions" 2>/dev/null)
-  old_versions "asdf $tn (also check .tool-versions)" "${t%/}" "newest $v" "asdf uninstall $tn @E@@N@" review
-done
-
-# SDKMAN — keep the "current" symlink target.
-for cdir in "${SDKMAN_DIR:-$H/.sdkman}"/candidates/*/; do
-  [ -d "$cdir" ] || continue
-  cn=$(basename "$cdir")
-  case $cn in *[!A-Za-z0-9._+-]*) continue ;; esac
-  cur=$(basename "$(link_target "${cdir}current")" 2>/dev/null)
-  old_versions "SDKMAN $cn" "${cdir%/}" "newest $cur" "sdk uninstall $cn @N@" review
-done
-
-# uv-managed Python
-if command -v uv >/dev/null 2>&1; then
-  UVP=$(uv python dir 2>/dev/null)
-  old_versions "uv Python (check projects' .python-version / venvs)" "$UVP" newest "uv python uninstall @E@@N@" review '^c?python|^pypy'
-fi
-
-# Gradle
-GH=${GRADLE_USER_HOME:-$H/.gradle}
-old_versions "Gradle wrapper (unless pinned in gradle-wrapper.properties)" "$GH/wrapper/dists" newest "rm -rf @P@" review
-old_versions "Gradle daemon logs/registry" "$GH/daemon" newest "rm -rf @P@" old '^[0-9]'
-old_versions "Gradle per-version caches" "$GH/caches" newest "rm -rf @P@" old '^[0-9]+\.[0-9]'
-
-# Android SDK
-if [ "$OS" = mac ]; then ASDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$L/Android/sdk}}; else ASDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$H/Android/Sdk}}; fi
-for cat in build-tools platforms ndk cmake; do
-  old_versions "Android SDK $cat (check projects' requirements)" "$ASDK/$cat" newest "sdkmanager --uninstall $cat\\;@N@" review
-done
-
-# VS Code / Cursor server builds (WSL / SSH remotes) — keep the most recently used.
-for d in "$H/.vscode-server/bin" "$H/.vscode-server/cli/servers" "$H/.vscode-server-insiders/bin" \
-         "$H/.cursor-server/bin" "$H/.cursor-server/cli/servers"; do
-  old_versions "$(short "$d") (disconnect all clients first)" "$d" mtime "rm -rf @P@" review
-done
-
-# Editor extensions: duplicate versions of the same extension (VS Code and its forks).
-# The glob already covers ~/.vscode-server/extensions and ~/.cursor-server/extensions.
-for d in "$H"/.*/extensions; do
-  # bash 3.2 also matches . and .., i.e. ~/extensions, which is not an editor dir.
-  case $d in "$H"/./*|"$H"/../*) continue ;; esac
-  [ -d "$d" ] || continue
-  grouped_old "$(short "$d")" "$d" '-[0-9]+\.[0-9]+\.[0-9]+' 's/-[0-9]+\.[0-9]+\.[0-9]+.*$//' "rm -rf @P@" old
-done
-
-# JetBrains leftovers from older IDE versions (also: Help > Delete Leftover IDE Directories).
-if [ "$OS" = mac ]; then
-  JB_OLD=("$L/Caches/JetBrains" "$L/Logs/JetBrains"); JB_REVIEW=("$AS/JetBrains")
-else
-  JB_OLD=("$C/JetBrains");                            JB_REVIEW=("$H/.config/JetBrains" "$H/.local/share/JetBrains")
-fi
-for d in "${JB_OLD[@]}";    do grouped_old "$(short "$d")" "$d" '[0-9]{4}\.[0-9]+$' 's/[0-9]{4}\.[0-9]+$//' "rm -rf @P@" old; done
-for d in "${JB_REVIEW[@]}"; do grouped_old "$(short "$d")" "$d" '[0-9]{4}\.[0-9]+$' 's/[0-9]{4}\.[0-9]+$//' "rm -rf @P@" review; done
-
-if [ "$OS" = mac ]; then
-  # Xcode DeviceSupport — keep the newest per platform.
-  for d in "$L/Developer/Xcode/"*DeviceSupport; do
-    old_versions "$(basename "$d") (unless a test device runs that OS)" "$d" newest "rm -rf @P@" review
-  done
-  # Unavailable simulators
-  if [ -d "$L/Developer/CoreSimulator/Devices" ] && xcode-select -p >/dev/null 2>&1; then
-    n=$(xcrun simctl list devices unavailable 2>/dev/null | grep -c '(unavailable')
-    [ "$n" -gt 0 ] && emit 0 old cmd "xcrun simctl delete unavailable" "Simulators: $n unavailable devices (xcrun simctl delete unavailable)"
-    [ "$n" -gt 0 ] && row old "Simulators: $n unavailable devices" "xcrun simctl delete unavailable" \
-      "runtimes: Xcode > Settings > Components"
-  fi
-fi
-
-# Homebrew
-if command -v brew >/dev/null 2>&1; then
-  n=$(brew cleanup -n 2>/dev/null | grep -c '^Would remove')
-  [ "$n" -gt 0 ] && emit 0 old cmd "brew cleanup" "Homebrew: $n outdated downloads/kegs (brew cleanup)"
-  [ "$n" -gt 0 ] && row old "Homebrew: $n outdated downloads/kegs" "brew cleanup" "preview: brew cleanup -n"
-  a=$(brew autoremove -n 2>/dev/null | sed -n 's/.*Would autoremove \([0-9]*\).*/\1/p')
-  [ -n "$a" ] && [ "$a" -gt 0 ] && emit 0 review cmd "brew autoremove" "Homebrew: $a unneeded dependencies (brew autoremove)"
-  [ -n "$a" ] && [ "$a" -gt 0 ] && row review "Homebrew: $a unneeded dependencies" "brew autoremove"
-fi
-
-if [ "$OS" = linux ]; then
-  if command -v snap >/dev/null 2>&1; then
-    snap list --all 2>/dev/null | awk '/disabled/{print $1, $3}' | while read -r sn rev; do
-      row old "snap $sn rev $rev (disabled)" "sudo snap remove $sn --revision=$rev"
-    done
-  fi
-  if command -v apt-get >/dev/null 2>&1; then
-    n=$(apt-get -s autoremove 2>/dev/null | grep -c '^Remv')
-    [ "$n" -gt 0 ] && row review "apt: $n packages no longer needed" "sudo apt autoremove"
-  fi
-fi
-
-echo "  ${C_BLD}Old versions total:${C_RST} $OLD_COUNT items, $(hsize $OLD_TOTAL 0) (excluding Homebrew/mise/apt/snap)"
-
-# ============================================================================
 if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   echo
   hdr "=== Regenerable build outputs in project trees (top 30) ==="
+  # Hidden dirs at the top of $HOME, ~/Library and ~/Android hold tool installs (Gradle
+  # distributions, global npm packages per Node version, SDKs), not projects. They are pruned
+  # only when the scan would enter them from above, so -p ~/.work still scans ~/.work.
+  # Paths are compared in their logical absolute form (pwd without -P keeps symlinks, so
+  # results stay under $HOME): "~/", "~/." or "." would otherwise slip past -path.
+  hl=$(CDPATH='' cd -- "$H" && pwd)
+  he=$(printf '%s' "$hl" | sed 's/[][\\*?]/\\&/g')   # literal in find -path patterns
   for root in "${PROJECT_DIRS[@]}"; do
     root=${root/#\~/$H}
     [ -d "$root" ] || { echo "  (not found: $root)"; continue; }
-    find "$root" -type d \( -name node_modules -o -name target -o -name .next -o -name .turbo \
+    root=$(CDPATH='' cd -- "$root" && pwd) || continue
+    skip=(-false)
+    r=${root%/}   # "/" -> "", so "$r/"* matches every home
+    case $hl/ in "$r/"*) skip=(-path "$he/.*" -o -path "$he/Library" -o -path "$he/Android") ;; esac
+    find "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( -name node_modules -o -name target -o -name .next -o -name .turbo \
          -o -name .parcel-cache -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache \
          -o -name __pycache__ -o -name .venv -o -name .gradle -o -name .dart_tool -o -name Pods \) \
          -prune -print0 2>/dev/null
@@ -764,7 +506,7 @@ draw() {
   out+="${C_DIM}space select   a all/none   y delete selected   q quit   up/down j/k move${C_RST}${ESC}[K"$'\n'
   for ((i = top; i < end; i++)); do
     if [ "${R_SEL[i]}" -eq 1 ]; then mark="${C_GRN}[x]${C_RST}"; else mark="[ ]"; fi
-    case ${R_LV[i]} in old) tc=$C_DIM ;; review) tc=$C_YEL ;; *) tc=$C_CYN ;; esac
+    case ${R_LV[i]} in review) tc=$C_YEL ;; *) tc=$C_CYN ;; esac
     printf -v tag '%-9s' "[${R_LV[i]}]"
     lb=${R_LB[i]}; [ ${#lb} -gt $w ] && lb="${lb:0:$((w - 3))}..."
     if [ $i -eq $cur ]; then out+="${C_BLD}>${C_RST} "; else out+="  "; fi
