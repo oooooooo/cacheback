@@ -629,8 +629,10 @@ case $ans in y|Y|yes|YES) ;; *) STAGE=finished; echo "Nothing was deleted."; exi
 # --- Checklist UI ---------------------------------------------------------------------
 ESC=$'\033'; C_REV=""; [ -n "$C_RST" ] && C_REV=$'\033[7m'
 NSEL=0; SELKB=0; cur=0; top=0
-enter_ui() { UI_ON=1; STAGE=ui; printf '%s' "${ESC}[?1049h${ESC}[?25l"; }
-leave_ui() { UI_ON=0; printf '%s' "${ESC}[?25h${ESC}[?1049l"; }
+# Wrap is off in the list: a label wider than its column count (wide characters) would wrap and
+# scroll the header off the screen.
+enter_ui() { UI_ON=1; STAGE=ui; printf '%s' "${ESC}[?1049h${ESC}[?25l${ESC}[?7l"; }
+leave_ui() { UI_ON=0; printf '%s' "${ESC}[?7h${ESC}[?25h${ESC}[?1049l"; }
 
 size_col() { # kb -> 7-wide size, colored by magnitude; "-" when unknown
   local s c=$C_GRN
@@ -639,6 +641,9 @@ size_col() { # kb -> 7-wide size, colored by magnitude; "-" when unknown
   if [ "$1" -ge 1048576 ]; then c=$C_RED; elif [ "$1" -ge 102400 ]; then c=$C_YEL; fi
   printf '%s%s%s' "$c" "$s" "$C_RST"
 }
+# The screen is redrawn on every key: format sizes once here, as each human call starts awk.
+R_SZ=(); for ((i = 0; i < N; i++)); do R_SZ[i]=$(size_col "${R_KB[i]}"); done
+SELH=$(human 0)
 
 draw() {
   local rows cols h i end mark tag tc lb w out
@@ -650,7 +655,7 @@ draw() {
   [ $cur -ge $((top + h)) ] && top=$((cur - h + 1))
   end=$((top + h)); [ $end -gt $N ] && end=$N
   w=$((cols - 26)); [ $w -lt 10 ] && w=10
-  out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $(human $SELKB)   ($((cur + 1))/$N)${ESC}[K"$'\n'
+  out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $SELH   ($((cur + 1))/$N)${ESC}[K"$'\n'
   out+="${C_DIM}space select   a all/none   y delete selected   q quit   up/down j/k move${C_RST}${ESC}[K"$'\n'
   for ((i = top; i < end; i++)); do
     if [ "${R_SEL[i]}" -eq 1 ]; then mark="${C_GRN}[x]${C_RST}"; else mark="[ ]"; fi
@@ -658,7 +663,7 @@ draw() {
     printf -v tag '%-9s' "[${R_LV[i]}]"
     lb=${R_LB[i]}; [ ${#lb} -gt $w ] && lb="${lb:0:$((w - 3))}..."
     if [ $i -eq $cur ]; then out+="${C_BLD}>${C_RST} "; else out+="  "; fi
-    out+="$mark $(size_col "${R_KB[i]}")  ${tc}${tag}${C_RST} "
+    out+="$mark ${R_SZ[i]}  ${tc}${tag}${C_RST} "
     if [ $i -eq $cur ]; then out+="${C_REV}${lb}${C_RST}"; else out+="$lb"; fi
     out+="${ESC}[K"$'\n'
   done
@@ -668,6 +673,7 @@ draw() {
 toggle() {
   if [ "${R_SEL[cur]}" -eq 1 ]; then R_SEL[cur]=0; NSEL=$((NSEL - 1)); SELKB=$((SELKB - R_KB[cur]))
   else R_SEL[cur]=1; NSEL=$((NSEL + 1)); SELKB=$((SELKB + R_KB[cur])); fi
+  SELH=$(human $SELKB)
 }
 select_all() {
   local i v=1; [ $NSEL -eq $N ] && v=0
@@ -675,6 +681,7 @@ select_all() {
   for ((i = 0; i < N; i++)); do
     R_SEL[i]=$v; [ $v -eq 1 ] && { NSEL=$((NSEL + 1)); SELKB=$((SELKB + R_KB[i])); }
   done
+  SELH=$(human $SELKB)
 }
 action() { # i -> human-readable action
   case ${R_KD[$1]} in
@@ -690,10 +697,10 @@ confirm() {
   echo "${C_BLD}About to run (sizes as of the scan):${C_RST}"
   for ((i = 0; i < N; i++)); do
     [ "${R_SEL[i]}" -eq 1 ] || continue
-    printf '  %s  %s\n' "$(size_col "${R_KB[i]}")" "${C_CYN}$(action $i)${C_RST}"
+    printf '  %s  %s\n' "${R_SZ[i]}" "${C_CYN}$(action $i)${C_RST}"
   done
   STAGE=ask
-  printf '\nDelete %s item(s), about %s? [y/N] ' "$NSEL" "$(human $SELKB)"
+  printf '\nDelete %s item(s), about %s? [y/N] ' "$NSEL" "$SELH"
   IFS= read -r ans || { ans=""; echo; }
   case $ans in y|Y|yes|YES) return 0 ;; esac
   enter_ui; return 1
@@ -705,7 +712,19 @@ while :; do
   IFS= read -rsn1 k || { leave_ui; STAGE=finished; echo "Nothing was deleted."; exit 0; }
   case $k in
     "$ESC")
-      IFS= read -rsn2 -t 1 k2
+      # Read the whole sequence: Ctrl/Shift+arrows send ESC [ 1 ; 5 A, and a fixed two-byte read
+      # left "A" behind as the select-all key. Parameter bytes are digits and ; : < = > ?.
+      # Some terminals send Alt+Up as ESC ESC [ A; the Linux console sends F1 as ESC [ [ A.
+      c=$ESC; k2=""
+      while [ "$c" = "$ESC" ]; do IFS= read -rsn1 -t 1 c || c=""; done
+      if [ "$c" = "[" ] || [ "$c" = O ]; then
+        k2=$c
+        while IFS= read -rsn1 -t 1 c; do
+          k2+=$c
+          [ "$k2" = "[[" ] && continue
+          case $c in [0-9\;:\<=\>?]) ;; *) break ;; esac
+        done
+      fi
       case $k2 in
         '[A'|'OA') [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
         '[B'|'OB') [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
