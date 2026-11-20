@@ -26,8 +26,11 @@ rm -rf "$T/.cache"
 
 # Ctrl-C while a selected command runs: the user is told deleting stopped.
 printf '#!/bin/sh\nsleep 5\n' > "$T/bin/npm"; chmod +x "$T/bin/npm"
-out=$T/out; ( printf 'y\n yy\n'; sleep 10 ) | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 > "$out" 2>&1 &
-sleep 4; pkill -INT -f "$CB -q -m 1" 2>/dev/null; wait 2>/dev/null
+# Without job control a background job starts with SIGINT ignored, and bash cannot trap a signal
+# ignored at entry, so the INT below would never reach cacheback's trap. set -m keeps SIGINT.
+out=$T/out; set -m
+( printf 'y\n yy\n'; sleep 10 ) | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 > "$out" 2>&1 &
+sleep 4; pkill -INT -f "$CB -q -m 1" 2>/dev/null; wait 2>/dev/null; set +m
 grep -q 'Interrupted.*in progress may be partly deleted' "$out" || { echo "FAIL: no message after Ctrl-C while deleting"; tail -3 "$out"; fail=1; }
 
 [ $fail -eq 0 ] && echo PASS
