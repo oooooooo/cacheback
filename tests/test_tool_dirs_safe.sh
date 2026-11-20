@@ -8,10 +8,13 @@ unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.soc
 # path when XDG_CACHE_HOME contains a space.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
-  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY
+  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
 fail=0
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-mk() { mkdir -p "$1"; head -c 300000 /dev/zero > "$1/a"; }
+# The home dir sits one level down, so the root above it is this sandbox, not the shared /tmp
+# (whose other projects pushed these out of the top 30).
+# Without the sandbox, HOME would be /home, a real dir that the select-all checklist below accepts.
+P=$(mktemp -d) || exit 1; trap 'rm -rf "$P"' EXIT; T=$P/home; mkdir "$T" || exit 1
+mk() { mkdir -p "$1"; head -c 300000 /dev/urandom > "$1/a"; }
 mk "$T/.gradle/wrapper/dists/gradle-7.0"; mk "$T/.nvm/versions/node/v18.0.0/lib/node_modules/npm"
 mk "$T/Library/Android/sdk/x/node_modules"; mk "$T/Android/Sdk/x/node_modules"
 mk "$T/src/app/node_modules"; mk "$T/src/app/.gradle"; mk "$T/.work/app/node_modules"
@@ -22,19 +25,21 @@ for root in "$T" "$T/" "$T//" "$T/." "." "$(dirname "$T")"; do
   for want in "$T/src/app/node_modules" "$T/src/app/.gradle"; do
     printf '%s\n' "$targets" | grep -qx -- "$want" || { echo "FAIL: -p $root: project dir not offered: $want"; fail=1; }
   done
-  for bad in "$T/.gradle" "$T/.nvm/versions/node/v18.0.0/lib/node_modules" \
-             "$T/Library/Android/sdk/x/node_modules" "$T/Android/Sdk/x/node_modules"; do
-    printf '%s\n' "$targets" | grep -qx -- "$bad" && { echo "FAIL: -p $root: tool dir offered: $bad"; fail=1; }
-  done
+  # Nothing under the hidden dirs, ~/Library or ~/Android, not only the dirs made here.
+  printf '%s\n' "$targets" | grep -F -e "$T/." -e "$T/Library/" -e "$T/Android/" |
+    grep -v -e "^$T/\./" -e "^$T/\.\./" | grep -q . && { echo "FAIL: -p $root: tool dir offered:" \
+    "$(printf '%s\n' "$targets" | grep -F -e "$T/." -e "$T/Library/" -e "$T/Android/" | head -1)"; fail=1; }
 done
 out=$(cb -q -p "$T")
-printf '%s\n' "$out" | grep -Eq '~/\.(gradle|nvm)' && { echo "FAIL: report lists a tool dir as build output"; fail=1; }
+sec=${out#*=== Regenerable build outputs in project trees (top 30) ===}; sec=${sec%%===*}
+printf '%s\n' "$sec" | grep -q '~/src/app/node_modules' || { echo "FAIL: report lists no project"; fail=1; }
+printf '%s\n' "$sec" | grep -Eq '~/(\.|Library/|Android/)' && { echo "FAIL: report lists a tool dir as build output"; fail=1; }
 # A hidden dir named with -p is scanned as asked.
 cb -t -p "$T/.work" | awk -F'\t' '$2=="project"{print $4}' | grep -qx "$T/.work/app/node_modules" ||
   { echo "FAIL: project under an explicitly named hidden dir not offered"; fail=1; }
 
 # XDG_CACHE_HOME with a space: the printed Homebrew command removes exactly that dir.
-X="$T/cache dir"; mk "$X/Homebrew"; head -c 1100000 /dev/zero > "$X/Homebrew/b"
+X="$T/cache dir"; mk "$X/Homebrew"; head -c 1100000 /dev/urandom > "$X/Homebrew/b"
 out=$(cd "$T" && HOME=$T XDG_CACHE_HOME=$X CB_OS=linux NO_COLOR=1 PATH=/usr/bin:/bin "$CB" -q -m 1 2>&1)
 line=$(printf '%s\n' "$out" | grep -F 'Homebrew' | grep -F -- '-> rm -rf ' | head -1)
 args=${line#*-> rm -rf }
@@ -51,10 +56,12 @@ printf '%s\n' "$targets" | grep -qxF -- "$G/.gradle" && { echo "FAIL: glob home:
 rm -rf "$G"
 
 # A note after a printed cache command is never read as more paths to delete.
-mk "$X/ms-playwright"; head -c 1100000 /dev/zero > "$X/ms-playwright/b"
+mk "$X/ms-playwright"; head -c 1100000 /dev/urandom > "$X/ms-playwright/b"
 out=$(cd "$T" && HOME=$T XDG_CACHE_HOME=$X CB_OS=linux NO_COLOR=1 PATH=/usr/bin:/bin "$CB" -q -m 1 2>&1)
 line=$(printf '%s\n' "$out" | grep -F -- '-> rm -rf ' | grep -F 'ms-playwright' | head -1)
 got=$(cd "$T" && HOME=$T bash --norc -c "rm() { printf '%s\n' \"\$@\"; }; ${line#*-> }" 2>/dev/null)
+[ -n "$line" ] || { echo "FAIL: no rm line for ms-playwright"; fail=1; }
+# Pasted whole, the note "(if unused)" is a syntax error: nothing runs, which is fine too.
 [ -z "$got" ] || [ "$got" = "$(printf '%s\n' -rf "$X/ms-playwright")" ] || { echo "FAIL: playwright command removes: $got"; fail=1; }
 
 # The checklist deletes exactly the Homebrew cache under the spaced dir; a rescan no longer finds it.
