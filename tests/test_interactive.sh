@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088,SC2034  # "~/..." is literal cacheback output; $out is read inside eval checks.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # After the report, a terminal run asks before deleting; only selected items inside $HOME go,
 # after a second confirmation. Pipes, -n and -t never prompt. CB_ASSUME_TTY=1 stands in for a
 # terminal so keystrokes can be piped in.

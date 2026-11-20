@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # Project scan never offers a path other than the build output it found: names with a newline
 # are skipped, and a trailing space is kept.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}

@@ -57,11 +57,56 @@ if [ -z "$OS" ]; then
 fi
 WSL=0
 [ "$OS" = linux ] && grep -qi microsoft /proc/version 2>/dev/null && WSL=1
+# macOS file systems ignore case by default: ~/Library/Caches/google is the known Google dir.
+NOCASE=""; [ "$OS" = mac ] && NOCASE=-i
 
-H=$HOME
-L=$HOME/Library
+# RFC 9457 problem details on stderr, then exit.
+problem() { # title line detail
+  local d="cacheback:$2: $3"; d=${d//\\/\\\\}; d=${d//\"/\\\"}; d=${d//[[:cntrl:]]/?}
+  printf '{"type":"about:blank","title":"%s","detail":"%s"}\n' "$1" "$d" >&2
+  exit 2
+}
+# phys DIR: the physical path of DIR. The trailing "." keeps a name ending in a newline from
+# being cut by $(...) into a different dir's name; control characters are refused.
+phys() {
+  local d; d=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P && echo .) || return 1
+  d=${d%.}; d=${d%$'\n'}
+  case $d in ''|*[[:cntrl:]]*) return 1 ;; esac
+  printf '%s\n' "$d"
+}
+# Every delete is checked against $H: an empty or relative HOME would make that check pass
+# for any path. cd + pwd also drops a trailing slash and "//".
+case ${HOME:-} in /*) ;; *) problem "HOME is not an absolute path" "$LINENO" "HOME='${HOME:-}'" ;; esac
+# "|" would split the target lists built from $H.
+case $HOME in *[[:cntrl:]]*|*'|'*) problem "HOME contains a control character or |" "$LINENO" "HOME='$HOME'" ;; esac
+H=$(CDPATH='' cd -- "$HOME" 2>/dev/null && pwd) || problem "HOME is not a directory" "$LINENO" "HOME='$HOME'"
+HP=$(phys "$H") || problem "HOME is not a directory" "$LINENO" "HOME='$HOME'"
+# "//" is the root dir too (pwd keeps it).
+case $H in *[!/]*) ;; *) problem "HOME is the root directory" "$LINENO" "HOME='$HOME'" ;; esac
+case $HP in *[!/]*) ;; *) problem "HOME is the root directory" "$LINENO" "HOME='$HOME'" ;; esac
+inside_home() { # dir: true when it resolves inside the physical home dir (or is it)
+  local d; d=$(phys "$1") || return 1
+  case $d/ in "$HP"/*) ;; *) return 1 ;; esac
+}
+L=$H/Library
 AS="$L/Application Support"
-C=${XDG_CACHE_HOME:-$HOME/.cache}
+# XDG_CACHE_HOME's children are offered as "Other items", so it must be a cache dir inside
+# $HOME: not $HOME itself (~/Documents would be offered), not in ~/Library other than
+# ~/Library/Caches (iCloud Drive, Messages), not elsewhere, also through a symlink.
+# "|" would split the target lists; a relative value is invalid per the XDG spec.
+C=$H/.cache; XDG_NOTE=""
+if [ -n "${XDG_CACHE_HOME:-}" ]; then
+  x=""
+  # phys refuses control characters; "|" is checked on the resolved path, as a link may add it.
+  case $XDG_CACHE_HOME in /*) x=$(phys "$XDG_CACHE_HOME") ;; esac
+  case $x in *'|'*) x="" ;; "$HP"/*) ;; *) x="" ;; esac
+  LP=$(phys "$L") || LP=$HP/Library
+  case $x in "$LP/Caches"|"$LP/Caches/"*) ;; "$LP"|"$LP/"*) x="" ;; esac
+  # Built on $H, so paths display as ~/...
+  if [ -n "$x" ]; then C=$H/${x#"$HP"/}
+  else XDG_NOTE="XDG_CACHE_HOME (${XDG_CACHE_HOME//[[:cntrl:]]/?}) is ignored: not an existing dir inside your home outside ~/Library (except ~/Library/Caches); using ~/.cache."
+  fi
+fi
 TILDE='~'
 
 # Bypass aliases/functions such as du=dust, df=duf.
@@ -102,7 +147,7 @@ hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }      # section header
 row() { # kb text [cmd] [note]
   local s; s=$(hsize "$1")
   if [ -n "${3:-}" ]; then printf "%s  %-55s -> %s%s\n" "$s" "$2" "$(cmd "$3")" "${4:+  ($4)}"
-  else printf "%s  %s\n" "$s" "$2"; fi
+  else printf "%s  %s%s\n" "$s" "$2" "${4:+  ($4)}"; fi
 }
 
 # --- Records of deletable items: -t output, and the checklist after the report ---
@@ -145,6 +190,8 @@ fi
 emit() {
   # A tab or newline inside a field would split the record when read back; drop it instead.
   case "$*" in *$'\t'*|*$'\n'*) return 0 ;; esac
+  # Paths whose parent resolves outside $HOME are never recorded (-t users get no unsafe rm).
+  case $3 in rm|rmc) case $4 in "$H"/*) inside_home "${4%/*}" || return 0 ;; *) return 0 ;; esac ;; esac
   printf '%s\t%s\t%s\t%s\t%s\n' "$@" >&3
 }
 # Commands from the target lists that are safe to run as-is (user-level, no sudo).
@@ -185,6 +232,8 @@ $H/.local/share/mise|mise tool installs|mise ls; mise uninstall <tool>@<version>
 $H/.local/share/claude/versions|Claude Code versions|~/.local/bin/claude links to the version in use
 $H/.local/share/cursor-agent/versions|Cursor Agent versions|~/.local/bin/cursor-agent links to the version in use
 $C|User cache dir (breakdown below)|review contents
+$C/Google|Android Studio caches (incl. Local History)|in the IDE: Help > Delete Leftover IDE Directories
+$C/node|Corepack's pnpm/yarn (installed tools)|corepack cache clean removes them; they are re-downloaded
 $C/puppeteer|Puppeteer browsers|rm -rf $(qpath "$C/puppeteer") (if unused)
 $C/uv|uv cache|uv cache clean
 $C/pip|pip cache|python -m pip cache purge
@@ -228,6 +277,7 @@ $L/Caches|App caches (breakdown below)|quit the app, then delete its folder (reg
 $L/Caches/Yarn|Yarn cache|yarn cache clean
 $L/Caches/Homebrew|Homebrew cache|rm -rf ~/Library/Caches/Homebrew
 $L/Caches/JetBrains|JetBrains caches (incl. Local History)|in the IDE: Help > Delete Leftover IDE Directories
+$L/Caches/Google|Google app caches (Android Studio Local History)|in Android Studio: Help > Delete Leftover IDE Directories
 $L/Caches/go-build|Go build cache|go clean -cache
 $L/Caches/aws|AWS CLI cache|rm -rf ~/Library/Caches/aws
 $L/Caches/trivy|Trivy vulnerability DB|trivy clean --all
@@ -308,35 +358,45 @@ DF -Pk "$H" | tail -1 | awk '{printf "Disk: %.1fG used / %.1fG free (%s used)\n"
 echo
 hdr "=== Known caches (>= ${MIN_MB} MB) ==="
 TOTAL=0
-RES=""
+RES=""; LISTED=""
 while IFS='|' read -r p desc how; do
+  # Known dirs are never Other items: one below the threshold here, or created while scanning,
+  # may be there when Other items are measured.
+  [ -n "$p" ] && LISTED+=$(short "$p")$'\n'
   [ -n "$p" ] && [ -e "$p" ] || continue
   kb=$(sizekb "$p"); kb=${kb:-0}
   [ "$kb" -ge "$MIN_KB" ] || continue
   cache_emit "$kb" "$p" "$desc" "$how"
-  RES+="$kb|$(short "$p")|$desc|$how"$'\n'
+  # A pasted rm would delete through a parent that is a link to elsewhere.
+  note=""
+  case $(cache_kind "$p" "$how") in rm|rmc) inside_home "${p%/*}" || { how=""; note="resolves outside your home directory"; } ;; esac
+  RES+="$kb|$(short "$p")|$desc|$how|$note"$'\n'
   # Children of a listed parent are already included in the parent's size.
   case "$p" in "$L/Caches"/*|"$C"/*|"$H/.vscode-server"/*) ;; *) TOTAL=$((TOTAL + kb)) ;; esac
 done <<< "$TARGETS"
-printf "%s" "$RES" | sort -t'|' -k1,1nr | while IFS='|' read -r kb p desc how; do
-  row "$kb" "$p" "$how"
+printf "%s" "$RES" | sort -t'|' -k1,1nr | while IFS='|' read -r kb p desc how note; do
+  row "$kb" "$p" "$how" "$note"
 done
 echo "  ${C_BLD}Total (approx.):${C_RST} $(hsize $TOTAL 0)"
 
-# Children already shown under Known caches are skipped; the rest are caches with no entry yet.
-LISTED=$(printf '%s' "$RES" | cut -d'|' -f2)
+# Children known above are skipped; the rest are caches with no entry yet.
 for d in "${BREAKDOWN[@]}"; do
   [ -d "$d" ] || continue
   echo
   hdr "=== Other items in $(short "$d") (not listed above, top 15) ==="
+  # Children of a dir that is a link to elsewhere are someone else's data, not this home's caches.
+  inside_home "$d" || { echo "  (not listed: $(short "$d") resolves outside your home directory)"; continue; }
   shown=0
-  DU -sk "$d"/* "$d"/.[!.]* 2>/dev/null | sort -nr | while read -r kb p; do
+  # Each child is measured by its own path: parsing du's line output would strip trailing
+  # blanks and offer a different dir. Names with a tab or newline cannot be recorded.
+  for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+    { [ -e "$p" ] || [ -L "$p" ]; } || continue
+    case $p in *$'\t'*|*$'\n'*) continue ;; esac
+    printf '%s\n' "$LISTED" | grep -Fxq $NOCASE -- "$(short "$p")" && continue
+    kb=$(sizekb "$p"); printf '%s\t%s\n' "${kb:-0}" "$p"
+  done | sort -t$'\t' -k1,1nr | while IFS=$'\t' read -r kb p; do
     [ "$kb" -ge "$MIN_KB" ] || break
-    # read strips trailing blanks and splits at newlines; skip names it mangled rather than
-    # print an rm for a different path.
-    [ -e "$p" ] || continue
     sp=$(short "$p")
-    printf '%s\n' "$LISTED" | grep -Fxq -- "$sp" && continue
     row "$kb" "$sp" "rm -rf $(qpath "$p")"
     emit "$kb" review rm "$p" "$sp - not a known cache"
     # Counted here rather than with head: with SIGPIPE ignored, rows past head would still
@@ -344,6 +404,73 @@ for d in "${BREAKDOWN[@]}"; do
     shown=$((shown + 1)); [ "$shown" -lt 15 ] || break
   done
 done
+
+day() { case $1 in 0001-*|"") ;; *) printf '%s' "${1:0:10}" ;; esac; }   # ISO time -> YYYY-MM-DD
+bytes_kb() { case $1 in ''|*[!0-9]*) echo 0 ;; *) awk -v b="$1" 'BEGIN { printf "%d", b / 1024 + 0.5 }' ;; esac; }
+# Stopped containers and images no container uses, oldest first, one deletable item each.
+# Running containers and images any container uses (running or not) are never offered.
+docker_items() {
+  local ids ci="" ii used srcs m id name img st fin cre size tags tagged created key when c rc lb kb out
+  # An image counts as unused only if every container was read: a failed or partial listing
+  # (a container removed meanwhile) would make images in use look unused.
+  local complete=1
+  ids=$(docker container ls -a -q --no-trunc 2>/dev/null) || complete=0
+  # shellcheck disable=SC2086  # one argument per container ID
+  if [ -n "$ids" ]; then ci=$(docker container inspect --size --format \
+    '{{.ID}}|{{.Name}}|{{.Config.Image}}|{{.Image}}|{{.State.Status}}|{{.State.StartedAt}}|{{.State.FinishedAt}}|{{.Created}}|{{.SizeRw}}|{{range .HostConfig.Mounts}}{{if eq .Type "image"}}{{.Source}} {{end}}{{end}}' \
+    $ids 2>/dev/null) || complete=0; fi
+  used=$(printf '%s\n' "$ci" | cut -d'|' -f4)
+  # Images mounted into a container (--mount type=image) are in use too. The engine keeps the
+  # ID it resolved at creation; a tag may name another image by now, so a mount by tag makes
+  # the images in use unknown.
+  srcs=$(printf '%s\n' "$ci" | cut -d'|' -f10 | tr ' ' '\n' | grep .)
+  for m in $srcs; do
+    # An ID is 64 hex digits; "sha256:latest" is a tag of a repository named sha256.
+    case ${#m}:$m in 71:sha256:*[!0-9a-f]*) complete=0 ;; 71:sha256:*) used+=$'\n'$m ;; *) complete=0 ;; esac
+  done
+  # Full IDs: the engine resolves a name before an ID prefix, so a short ID could name another
+  # container.
+  out=$(printf '%s\n' "$ci" | while IFS='|' read -r id name img _ st _ fin cre size _; do
+    case $st in exited|created|dead) ;; *) continue ;; esac
+    case $id in *[!0-9a-f]*|'') continue ;; esac
+    if [ -n "$(day "$fin")" ]; then key=$fin; when="last ran $(day "$fin")"
+    else key=$cre; when="created $(day "$cre"), never ran"; fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$(bytes_kb "$size")" "docker rm $id" "docker rm $id" "${name#/} ($img), $when"
+  done | sort)
+  if [ -n "$out" ]; then
+    echo; hdr "=== Docker containers not running (oldest first; data inside is lost) ==="
+    while IFS=$'\t' read -r key kb c rc lb; do
+      row "$kb" "$lb" "$c"; emit "$kb" review cmd "$rc" "${lb/, / - }"
+    done <<< "$out"
+  fi
+  [ "$complete" -eq 1 ] || return 0
+  ids=$(docker image ls -q --no-trunc 2>/dev/null | sort -u)
+  # shellcheck disable=SC2086  # one argument per image ID
+  [ -z "$ids" ] || ii=$(docker image inspect --format \
+    '{{.Id}}|{{join .RepoTags " "}}|{{.Metadata.LastTagTime}}|{{.Created}}|{{.Size}}' $ids 2>/dev/null)
+  out=$(printf '%s\n' "$ii" | while IFS='|' read -r id tags tagged created size; do
+    case ${id#sha256:} in *[!0-9a-f]*|'') continue ;; esac
+    printf '%s\n' "$used" | grep -Fxq -- "$id" && continue
+    # Tags go into a command run with bash -c: only plain reference characters.
+    case $tags in *[!A-Za-z0-9._/:@\ -]*) continue ;; esac
+    # --no-prune: untagged parent images were not measured or shown. A tag may be moved to
+    # another image before the delete runs, so the checklist removes tags only while they all
+    # still name the image that was measured.
+    if [ -n "$tags" ]; then
+      c="docker rmi --no-prune $tags"; lb=$tags
+      rc="[ \"\$(docker image inspect --format '{{.Id}}' $tags | sort -u)\" = $id ] && $c"
+    else c="docker rmi --no-prune $id"; rc=$c; lb="<none>"; fi
+    if [ -n "$(day "$tagged")" ]; then key=$tagged; when="tagged $(day "$tagged")"
+    else key=$created; when="built $(day "$created")"; fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$(bytes_kb "$size")" "$c" "$rc" "$lb, $when"
+  done | sort)
+  if [ -n "$out" ]; then
+    echo; hdr "=== Docker images no container uses (oldest first) ==="
+    while IFS=$'\t' read -r key kb c rc lb; do
+      row "$kb" "$lb" "$c"; emit "$kb" review cmd "$rc" "${lb/, / - }"
+    done <<< "$out"
+  fi
+}
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   echo
@@ -357,17 +484,19 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         m = 1; if (u == "kB") m = 1e3; else if (u == "MB") m = 1e6; else if (u == "GB") m = 1e9
         else if (u == "TB") m = 1e12; else if (u == "PB") m = 1e15; else if (u == "EB") m = 1e18
         printf "%d", n * m / 1024 + 0.5 }')
-      # The prune that frees what docker counts as reclaimable for that type.
+      # No blanket prune: volumes and stopped containers can hold data that is not
+      # regenerated (databases). Containers and images are listed one by one below.
       dnote=""
       case $ty in
-        Images)          c="docker image prune -a" ;;
-        Containers)      c="docker container prune" ;;
-        "Local Volumes") c="docker volume prune -a"; dnote="also named volumes; Docker 23+" ;;
+        Images)          c=""; dnote="unused ones are listed below" ;;
+        Containers)      c=""; dnote="stopped ones are listed below" ;;
+        "Local Volumes") c="docker volume ls -f dangling=true"; dnote="may hold databases; docker volume rm NAME" ;;
         "Build Cache")   c="docker builder prune" ;;
-        *)               c="docker system prune" ;;
+        *)               c="" ;;
       esac
       row "${kb:-0}" "$ty: $total total, $active active ($size used)" "$c" "$dnote"
     done <<< "$DDF"
+  docker_items
 fi
 
 # ============================================================================
@@ -429,6 +558,7 @@ if [ "$QUICK" -eq 0 ]; then
 fi
 
 echo
+[ -z "$XDG_NOTE" ] || echo "Note: $XDG_NOTE"
 [ "$ASK" -eq 1 ] || echo "Note: nothing was deleted."
 if [ "$OS" = mac ]; then
   echo "Note: some folders may be unreadable without Full Disk Access for your terminal."
@@ -450,11 +580,29 @@ fi
 exec 3>&- 0<&4 4<&-
 
 # Paths are only removed when they are strictly inside $HOME, absolute and without "..".
-# A symlinked parent (e.g. ~/.cache -> elsewhere) is not detected: the check is on the string.
 safe_path() {
   case $1 in "$H"/*) ;; *) return 1 ;; esac
   case $1 in */../*|*/..|*/./*) return 1 ;; esac
   [ "$1" != "$H" ] && [ "$1" != "$H/" ]
+}
+# The string check alone misses a parent that is a symlink to outside $HOME (~/.cache ->
+# /elsewhere), including one swapped in after the scan: inside_home checks the physical dir.
+# remove KIND PATH: from inside the resolved parent (and, for rmc, inside the target, which must
+# resolve to the parent's child of that name), so a dir swapped for a symlink after a check is
+# not followed. Exit 4: outside home; 5: an rmc
+# target that is a symlink.
+remove() {
+  local kind=$1 t=$2
+  ( CDPATH='' cd -P -- "${t%/*}" 2>/dev/null || exit 3
+    inside_home . || exit 4
+    b=${t##*/}
+    if [ "$kind" = rm ]; then rm -rf -- "./$b"; exit; fi
+    [ -L "./$b" ] && exit 5
+    pp=$(phys .) || exit 3
+    cd -P -- "./$b" || exit 3
+    # A link swapped in now could even point at the home dir itself, which is inside it.
+    [ "$(phys .)" = "$pp/$b" ] || exit 4
+    find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + )
 }
 freekb() { command df -Pk "$H" | tail -1 | awk '{print $4}'; }
 
@@ -583,8 +731,12 @@ for ((i = 0; i < N; i++)); do
     rm|rmc)
       if ! safe_path "$t"; then echo "    skipped: not a path inside your home directory"; fail=$((fail + 1)); continue; fi
       if [ ! -e "$t" ] && [ ! -L "$t" ]; then echo "    already gone"; continue; fi
-      if [ "${R_KD[i]}" = rm ]; then rm -rf -- "$t"
-      else find "$t" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; fi ;;
+      remove "${R_KD[i]}" "$t"
+      case $? in
+        4) echo "    skipped: now resolves outside your home directory"; fail=$((fail + 1)); continue ;;
+        5) echo "    skipped: now a symlink"; fail=$((fail + 1)); continue ;;
+        0) ;; *) false ;;
+      esac ;;
     cmd) bash -c "$t" ;;
     *) echo "    skipped: unknown action"; fail=$((fail + 1)); continue ;;
   esac

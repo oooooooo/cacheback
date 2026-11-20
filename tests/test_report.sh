@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088  # "~/..." is the literal text cacheback prints, not a path to expand.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # Report: one line per known cache with its cleanup (rm included), and an rm hint for each
 # unlisted ~/.cache child; -t records unchanged.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
@@ -24,7 +26,7 @@ k=$(cols '~/.npm/_cacache '); o=$(cols '~/.cache/unknownapp ')
 other=$(printf '%s\n' "$out" | sed -n '/^=== Other items in ~\/.cache/,/^$/p')
 printf '%s\n' "$other" | grep -Eq '~/\.cache/unknownapp +-> rm -rf ~/\.cache/unknownapp$' || { echo "FAIL: other item lacks rm"; fail=1; }
 # Pasting a printed command must target exactly that path in bash and in zsh with extended globs.
-names=$(printf '%s\n' "$T/.cache/my app" "$T/.cache/a\$(touch PWNED)b" "$T/.cache/q\"x" "$T/.cache/we#d" "$T/.cache/it's" \
+names=$(printf '%s\n' "$T/.cache/trail " "$T/.cache/my app" "$T/.cache/a\$(touch PWNED)b" "$T/.cache/q\"x" "$T/.cache/we#d" "$T/.cache/it's" \
   "$T/.cache/b\\s&x")
 while IFS= read -r want; do
   name=${want##*/}
@@ -37,8 +39,6 @@ while IFS= read -r want; do
   done
 done <<< "$names"
 [ -e "$T/PWNED" ] && { echo "FAIL: command substitution ran"; fail=1; }
-# du output is read line by line, which strips a trailing space; never print rm for a different path.
-printf '%s\n' "$other" | grep -q 'trail' && { echo "FAIL: rm shown for a mangled path"; fail=1; }
 printf '%s\n' "$other" | grep -q '~/\.cache/uv ' && { echo "FAIL: other items repeat a known cache"; fail=1; }
 all=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux PATH=/usr/bin:/bin "$CB" -t -m 1 -p "$T/src")
 printf '%s\n' "$out" | grep -Fq "$T" && { echo "FAIL: \$HOME not shown as ~"; fail=1; }

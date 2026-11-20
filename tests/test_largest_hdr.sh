@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088  # "~/..." is the literal text cacheback prints, not a path to expand.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # The "Largest directories" header is printed above its entries even with more than 20 dirs.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

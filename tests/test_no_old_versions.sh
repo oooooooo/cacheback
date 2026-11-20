@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088,SC2016,SC2034,SC2329  # "~/..." is literal output; stubs hold literal $; checks read variables and helpers inside eval.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # Installed tool versions are never offered: no "Old versions" section, no record that deletes
 # a version dir or one of its parents, no command that prunes versions, and selecting
 # everything in the delete checklist leaves every version in place. Version managers are never

@@ -14,7 +14,13 @@ prompt.
 - **Known caches** (above a size threshold): package manager caches (npm, pnpm,
   Yarn, pip, uv, Cargo, Go, Gradle, Maven, CocoaPods, Homebrew, ...),
   browser-automation downloads (Playwright, Puppeteer), IDE caches, Xcode
-  DerivedData, Docker, and the contents of `~/Library/Caches` / `~/.cache`.
+  DerivedData, and the contents of `~/Library/Caches` / `~/.cache`.
+- **Docker** (if running): reclaimable space per type, then stopped containers
+  (with their last run date) and images no container uses (with the date they
+  were last tagged or pulled), oldest first, each with its own `docker rm` /
+  `docker rmi`. Running containers and images any container uses (also as an
+  image mount) are never offered. Volumes are not offered: they may hold
+  databases.
 - **Project build outputs** (optional, `-p`): `node_modules`, `target`,
   `.next`, `.venv`, `__pycache__`, `Pods`, ... under the directories you name.
   Hidden dirs at the top of `~`, `~/Library` and `~/Android` are skipped (tool
@@ -95,7 +101,10 @@ space select   a all/none   y delete selected   q quit   up/down j/k move
   tool's own clean command (`pnpm store prune`, `uv cache clean`, ...). Items
   that need manual steps ("quit the app first") and anything requiring `sudo`
   stay in the report.
-- Paths are deleted only if they are inside your home directory.
+- Paths are deleted only if they are inside your home directory, also when
+  a parent folder is a symlink. `XDG_CACHE_HOME` is used only if it points
+  to a folder inside your home directory (not `~`, and not in `~/Library`
+  other than `~/Library/Caches`).
 - Sizes are from the scan; already removed items are skipped.
 
 ## Notes

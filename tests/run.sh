@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # Runs every tests/test_*.sh against ../cacheback (or the script given as $1).
 # Tool locations come from these when set; tests must only see the sandbox HOME.
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \

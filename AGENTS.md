@@ -51,16 +51,29 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
 
 1. Option parsing, OS detection (`uname`; WSL via `/proc/version` containing
    "microsoft").
-2. Path variables: `H=$HOME`, `L=~/Library`,
-   `AS=~/Library/Application Support`, `C=${XDG_CACHE_HOME:-~/.cache}`.
+2. `HOME` check (absolute, an existing dir, not `/` even through a symlink,
+   no control characters or `|`; otherwise an RFC 9457 JSON error on stderr
+   and exit 2), then path variables: `H` (`HOME` without a trailing slash),
+   `HP` (its physical path), `L=~/Library`, `AS=~/Library/Application
+   Support`, and `C=$XDG_CACHE_HOME` only if its physical path is strictly
+   inside `$HP` and not in `~/Library` other than `~/Library/Caches` (else
+   `~/.cache`, and the report says so). `phys` resolves paths; it keeps a
+   name that ends in a newline intact.
 3. Target lists as heredocs, one entry per line:
    `path|description|cleanup hint`
    - `COMMON` (both OSes), `MAC`, `LINUX`. Nonexistent paths are skipped
      automatically.
 4. **Known caches** section (threshold-based), then the children of
    `~/Library/Caches` and/or `~/.cache` not already listed there ("Other
-   items"), then Docker rows (reclaimable size per type from
-   `docker system df`, each with its prune command).
+   items"), then Docker: reclaimable size per type from `docker system df`
+   (no prune commands), then stopped containers and images that no container
+   uses, one row each, oldest first (`docker_items`). Running containers and
+   images used by any container (also as an image mount) are never listed;
+   images are listed only if every container could be read and no container
+   mounts an image by tag (the engine keeps the ID it resolved then). The
+   container template must use `.ID`: with `.Id` the CLI falls back to the
+   JSON map, where a container without mounts has no `HostConfig.Mounts` and
+   the template fails (Docker 29).
 5. Optional project scan (`-p`). When a root contains `$HOME`, the hidden dirs
    at its top, `~/Library` and `~/Android` are pruned: they hold tool installs
    (`~/.gradle`, global `node_modules` per Node version), not projects.
@@ -87,19 +100,34 @@ KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
   `rm -rf <same path>[ ...]` → `rm`, `rm -rf <path>/*` → `rmc`, an exact match
   in its command whitelist → `cmd`; anything else is not emitted. Add new safe,
   non-sudo cache commands to that whitelist.
-- Project scan: `rm`, level `project`. "Other items" rows: `rm`, level
-  `review`; the loop counts to 15 itself (not `head`), so only rows that were
-  shown are recorded even when SIGPIPE is ignored. A child of a cache dir that
+- Project scan: `rm`, level `project`. Docker containers and images: `cmd`,
+  level `review`: `docker rm <full id>` (the engine resolves a name before an
+  ID prefix), `docker rmi --no-prune sha256:<id>` for an untagged image, and
+  for a tagged one the report's `docker rmi --no-prune <tags>` behind a check
+  that every tag still names the measured image ID. Never `-f`. Tags must
+  match `[A-Za-z0-9._/:@ -]`. Dates: `last ran` (`FinishedAt`), `tagged`
+  (`Metadata.LastTagTime`, which re-tagging or re-pulling resets), `built`.
+- "Other items" rows: `rm`, level `review`; the loop counts to 15 itself (not
+  `head`), so only rows that were shown are recorded even when SIGPIPE is
+  ignored. A child of a cache dir that
   holds data which cannot be regenerated (e.g. JetBrains Local History) must get
   its own Known caches entry so it is not offered as an "Other items" `rm`.
+  Every existing known path is skipped there, whatever its size.
+- `rm` / `rmc` records are emitted only if the parent dir resolves inside the
+  physical home dir, and `remove` checks that again from inside the parent
+  right before deleting (for `rmc`, the target must resolve to exactly that
+  parent's child), so a dir swapped for a symlink is not followed. "Other
+  items" of a dir that resolves outside the home dir are not listed, and
+  Known caches rows there show no `rm` command. On macOS, names are matched
+  case-insensitively against the known entries.
 - When the prompt will be shown, the scan runs with stdin from `/dev/null`
   (tools such as `docker` may prompt or read stdin) and the terminal is
   restored for the prompt; `stty` state is saved and restored on exit (bash 3.2
   can leave `-echo` after a trap in `read -s`).
 - Known caches print one line per item, the cleanup hint in place of the
   description (the description is used only in `-t` labels). "Other items"
-  rows get `rm -rf <qpath>` (names that `read` mangles, e.g. a trailing space,
-  get no row).
+  rows get `rm -rf <qpath>`; each child is measured by its own path (names
+  with a tab or newline are skipped).
 
 ## Compatibility constraints
 
@@ -148,7 +176,12 @@ CB_OS=linux ./cacheback -q      # Linux branch smoke test
 
 Tests build a throwaway `HOME` with `mktemp -d` and replace tools (`npm`,
 `docker`, ...) with stubs that print their arguments, so printed and `-t`
-commands are checked by running them. `tests/test_no_old_versions.sh` keeps
+commands are checked by running them. Every test file unsets
+`DOCKER_CONTEXT` and points `DOCKER_HOST` and `DOCKER_CONFIG` at nonexistent
+paths: a test that selects all items without a
+docker stub would otherwise remove the machine's real images (this happened
+twice while the Docker listing was developed). Never pipe `y` into a manual
+run whose `PATH` reaches real tools. `tests/test_no_old_versions.sh` keeps
 installed versions out of the report, the records and the checklist;
 `tests/test_tool_dirs_safe.sh` covers `-p ~` and a cache dir with a space.
 Write the test first and see it fail for the expected reason.
@@ -165,19 +198,24 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
       commands that delete more than shown).
 - [ ] Wrong-deletion bugs found by Codex and Claude Code on 2026-11-20
       (reproduced in sandboxes unless marked; fix with a test first):
-  - [ ] Empty or relative `HOME`: `safe_path` accepts any absolute path.
-  - [ ] Unusual `XDG_CACHE_HOME` (`$HOME`, `~/Library`, outside `$HOME`,
+  - [x] Empty or relative `HOME`: `safe_path` accepts any absolute path.
+        A second Codex review added: `HOME` ending in a newline, symlink
+        aliases in `XDG_CACHE_HOME`, an `rmc` target swapped right before it
+        is entered, known dirs created during the scan, short Docker IDs that
+        name another container, tags moved before the delete, image mounts,
+        `docker rmi` pruning parents (all fixed with tests).
+  - [x] Unusual `XDG_CACHE_HOME` (`$HOME`, `~/Library`, outside `$HOME`,
         relative, containing `|`): "Other items" offers `~/Documents`,
         iCloud Drive or JetBrains Local History, and prints `rm` for paths
         outside `$HOME`.
-  - [ ] Parent symlinks: `~/.cache` (or a parent swapped after the scan)
+  - [x] Parent symlinks: `~/.cache` (or a parent swapped after the scan)
         pointing outside `$HOME` lets the checklist delete outside files.
-  - [ ] "Other items" reads `du` output by line: `tool` (trailing space) is
-        measured but `tool` is deleted. Use NUL-delimited paths.
-  - [ ] "Other items" offers Android Studio's Local History
+  - [x] "Other items" reads `du` output by line: `tool` (trailing space) is
+        measured but `tool` is deleted.
+  - [x] "Other items" offers Android Studio's Local History
         (`~/.cache/Google`, `~/Library/Caches/Google`) and Corepack's
         installed package managers (`~/.cache/node`).
-  - [ ] `LISTED` holds only known paths above the threshold, so a known
+  - [x] `LISTED` holds only known paths above the threshold, so a known
         child can become an "Other items" `rm` (not reproduced; timing).
   - [ ] `-p` matches names only: `~/Applications/*.app`, conda, Homebrew,
         `~/go/pkg/mod` and `src/docs/target` (no project marker) are offered.
@@ -185,9 +223,10 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
   - [ ] `cmd` records run in the caller's directory and are not bound to the
         measured path (`npm_config_cache`, `.npmrc`, Yarn Berry project
         cache, NuGet `all`); dedup by command hides the other paths.
-  - [ ] Printed Docker commands `docker volume prune -a` and
+  - [x] Printed Docker commands `docker volume prune -a` and
         `docker container prune` can delete database volumes and container
-        data (not emitted as records).
+        data (not emitted as records). Replaced by per-item listing of
+        stopped containers and unused images.
   - [ ] `~/.m2/repository` as a whole can hold locally installed artifacts
         that are not re-downloadable.
   - [ ] Playwright/Puppeteer `rm` ignores "(if unused)"; they are browser

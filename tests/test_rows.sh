@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088  # "~/..." is the literal text cacheback prints, not a path to expand.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # Project rows use the same columns as Known caches; "->" is followed by a runnable command only.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

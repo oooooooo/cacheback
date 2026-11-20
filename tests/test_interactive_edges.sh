@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # stub scripts are written with literal $ variables.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # Edge cases of the delete flow: scan tools (docker) never read the user's keys, "Other items" records
 # stop at the 15 rows shown even when SIGPIPE is ignored, and Ctrl-C while deleting says so.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}

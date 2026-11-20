@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088,SC2016  # "~/..." is the literal text cacheback prints, not a path to expand.
-# Docker types are rows like Known caches: reclaimable size, type, then the prune command for it.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
+# Docker types are rows like Known caches: reclaimable size, type, then a command that removes
+# nothing that may hold data (no blanket prune of images, containers or volumes).
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
   GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME
@@ -19,13 +22,12 @@ out=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=$T/bin:/usr/bin:/bin "$CB" 
 fail=0
 cols() { printf '%s\n' "$out" | grep -F -- "$1" | head -1 | awk -v p="$1" '{ print index($0, p) "," index($0, "->") }'; }
 k=$(cols '~/.npm/_cacache ')
-for t in 'Images: ' 'Containers: ' 'Local Volumes: '; do
-  [ "$(cols "$t")" = "$k" ] || { echo "FAIL: columns of '$t' = $(cols "$t"), known = $k"; fail=1; }
-done
+t='Local Volumes: '
+[ "$(cols "$t")" = "$k" ] || { echo "FAIL: columns of '$t' = $(cols "$t"), known = $k"; fail=1; }
 chk() { printf '%s\n' "$out" | grep -Eq -- "$1" || { echo "FAIL: no row: $1"; fail=1; }; }
-chk '^ +5\.9G  Images: 13 total, 1 active .*-> docker image prune -a$'
-chk '^ +180K  Containers: 1 total, 0 active .*-> docker container prune$'
-chk '^ +1\.6G  Local Volumes: 7 total, 4 active .*-> docker volume prune -a  \(also named volumes; Docker 23\+\)$'
+chk '^ +5\.9G  Images: 13 total, 1 active \(8\.786GB used\)  \(unused ones are listed below\)$'
+chk '^ +180K  Containers: 1 total, 0 active \(184\.3kB used\)  \(stopped ones are listed below\)$'
+chk '^ +1\.6G  Local Volumes: 7 total, 4 active .*-> docker volume ls -f dangling=true  \(may hold databases; docker volume rm NAME\)$'
 # PB must not be read as bytes (which would print 0K).
 chk '^ *[0-9]{7}\.[0-9]G  Build Cache: 224 total, 0 active .*-> docker builder prune$'
 printf '%s\n' "$out" | grep -q 'RECLAIMABLE' && { echo "FAIL: raw docker table still printed"; fail=1; }

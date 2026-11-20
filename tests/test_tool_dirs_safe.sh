@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088,SC2016  # "~/..." is literal cacheback output; stubs hold literal $ variables.
+# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
+unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 # Tool data never passes for project build output: -p ~ skips the hidden dirs at the top of
 # $HOME (Gradle distributions, global npm packages per Node version), while projects are still
 # found, also when -p names a hidden dir itself. A printed cache command targets exactly its
