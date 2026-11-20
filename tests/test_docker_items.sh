@@ -153,6 +153,11 @@ check eval '! printf "%s\n" "$r" | cut -f4 | grep -Eq -- " (-f|--force)( |$)"'
 check eval '! printf "%s\n" "$r" | cut -f4 | grep -E "docker rmi" | grep -vq -- "--no-prune"'
 check eval '! printf "%s\n" "$r" | awk -F"\t" "NF!=5" | grep -q .'
 
+CASE="s sorts containers and images by their date, oldest first"
+out=$(printf 'y\nsq' | (cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$CB" -q 2>&1))
+order=$(printf '%s\n' "${out##*cacheback  }" | sed -n 's/^..\[.\] .*\[review\]  \([^ ]*\) .*/\1/p' | tr '\n' ' ')
+check eval '[ "$order" = "oldtag:1 <none> retag node:18 olddb a01000000000 6f0000000000:latest neverrun ghcr.io/x/tool:2.0 " ]'
+
 CASE="pick a container, a tagged image and an untagged one"
 # Checklist (by size): tool:2.0, node:18, olddb, <none>, oldtag:1, 6f0000000000:latest,
 # a01000000000, retag, neverrun.

@@ -77,9 +77,22 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
 5. Optional project scan (`-p`). When a root contains `$HOME`, the hidden dirs
    at its top, `~/Library` and `~/Android` are pruned: they hold tool installs
    (`~/.gradle`, global `node_modules` per Node version), not projects.
+   Each dir is measured on its own; `sharedkb` subtracts files hard-linked
+   from outside it (one `du` over all of them counted a shared file only in
+   the first). `du -l` sizes bound that, so dirs are measured exactly only
+   until no smaller one can reach the top 30. `lastmod` dates the project by
+   its newest entry outside the build outputs (`ART`) and `.git`; `~` and
+   dirs above it get no date. `stat`/`date` flavors (GNU or BSD) are probed,
+   not taken from `OS`.
 6. Largest directories (skipped with `-q`), then notes (Full Disk Access,
    sudo, WSL VHDX).
-7. The delete prompt and checklist.
+7. The delete prompt and checklist. `s` sorts rows by the date they were
+   emitted with (`labeldate`: after `, modified` in project labels, after
+   ` - ` in Docker labels; not a date in a path or name), oldest first and
+   undated last, or by size. Escape sequences are read whole (Ctrl/Alt/Shift arrows,
+   function keys) and ignored unless they are plain arrows: a fixed two-byte
+   read left the final `A` as the select-all key. `read -t` takes whole
+   seconds only on bash 3.2.
 
 ### Records (`-t` output and the delete checklist)
 

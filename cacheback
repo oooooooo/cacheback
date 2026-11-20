@@ -500,6 +500,27 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 fi
 
 # ============================================================================
+# GNU stat/date take -c and -d @N; BSD (macOS) take -f and -r N. Probed, not taken from OS:
+# CB_OS=linux on a Mac still has BSD tools.
+if stat -c %Y / >/dev/null 2>&1; then ST=(stat -c); ST_M=%Y; ST_I='%d:%i %h %b'; else ST=(stat -f); ST_M=%m; ST_I='%d:%i %l %b'; fi
+ymd() { if date -d @0 >/dev/null 2>&1; then date -d "@$1" +%Y-%m-%d; else date -r "$1" +%Y-%m-%d; fi; }
+ART=(-name node_modules -o -name target -o -name .next -o -name .turbo -o -name .parcel-cache
+  -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache -o -name __pycache__ -o -name .venv
+  -o -name .gradle -o -name .dart_tool -o -name Pods)
+sharedkb() { # dir -> KB of files hard-linked from outside it (pnpm's store, uv's cache): deleting keeps them
+  # A file is device:inode; inode numbers repeat across the filesystems mounted inside a dir.
+  find "$1" -type f -links +1 -print0 2>/dev/null | xargs -0 "${ST[@]}" "$ST_I" 2>/dev/null |
+    awk '{ n[$1]++; l[$1] = $2; b[$1] = $3 } END { for (i in n) if (n[i] < l[i]) s += b[i]; printf "%d", s / 2 }'
+}
+lastmod() { # project dir -> YYYY-MM-DD of its newest entry; build outputs and .git (fetches) left out
+  local e
+  # ~ (or a dir above it) is no project: its newest entry is any config file, found after a walk of all ~.
+  case $H/ in "${1%/}"/*) return ;; esac
+  e=$(find "$1" -mindepth 1 -type d \( -name .git -o "${ART[@]}" \) -prune -o -print0 2>/dev/null |
+      xargs -0 "${ST[@]}" "$ST_M" 2>/dev/null | sort -n | tail -1)
+  case $e in ''|*[!0-9]*) ;; *) ymd "$e" ;; esac
+}
+
 if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   echo
   hdr "=== Regenerable build outputs in project trees (top 30) ==="
@@ -517,15 +538,25 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
     skip=(-false)
     r=${root%/}   # "/" -> "", so "$r/"* matches every home
     case $hl/ in "$r/"*) skip=(-path "$he/.*" -o -path "$he/Library" -o -path "$he/Android") ;; esac
-    find "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( -name node_modules -o -name target -o -name .next -o -name .turbo \
-         -o -name .parcel-cache -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache \
-         -o -name __pycache__ -o -name .venv -o -name .gradle -o -name .dart_tool -o -name Pods \) \
-         -prune -print0 2>/dev/null
+    find "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( "${ART[@]}" \) -prune -print0 2>/dev/null
   done | while IFS= read -r -d '' p; do
     # du output is line-based: a newline in a path would be read as a different, real path.
     case $p in *$'\n'*) ;; *) printf '%s\0' "$p" ;; esac
-  done | xargs -0 du -sk 2>/dev/null | sort -nr | head -30 | while IFS=$'\t' read -r kb p; do
-    case $kb in ''|*[!0-9]*) continue ;; esac
+  done | xargs -0 du -skl 2>/dev/null | sort -nr | {
+    # du -l counts every link, so its size bounds what deleting a dir frees: dirs are measured
+    # exactly (on their own, minus files hard-linked from outside) only until no smaller one can
+    # reach the top 30. One du without -l over all of them counted a shared file only in the first.
+    res=""; n=0; kth=0
+    while IFS=$'\t' read -r ub p; do
+      case $ub in ''|*[!0-9]*) continue ;; esac
+      [ "$n" -ge 30 ] && [ "$ub" -le "$kth" ] && break
+      kb=$(sizekb "$p"); case $kb in ''|*[!0-9]*) continue ;; esac
+      sh=$(sharedkb "$p"); [ "$sh" -le "$kb" ] || sh=$kb
+      res+="$((kb - sh))"$'\t'"$sh"$'\t'"$p"$'\n'; n=$((n + 1))
+      [ "$n" -lt 30 ] || kth=$(printf '%s' "$res" | sort -nr | sed -n 30p | cut -f1)
+    done
+    printf '%s' "$res"
+  } | sort -nr | head -30 | while IFS=$'\t' read -r kb sh p; do
     [ -d "$p" ] || continue
     case $(basename "$p") in
       node_modules) how="then npm/pnpm/yarn install" ;;
@@ -534,8 +565,10 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
       Pods)         how="then pod install" ;;
       *)            how="regenerated on next build" ;;
     esac
-    row "$kb" "$(short "$p")" "rm -rf $(qpath "$p")" "$how"
-    emit "$kb" project rm "$p" "$(short "$p") - $how"
+    t=$(short "$p"); d=$(lastmod "${p%/*}"); [ -z "$d" ] || t+=", modified $d"
+    note=$how; [ "$sh" -eq 0 ] || note+="; $(human "$sh") more is hard-linked from elsewhere and stays"
+    row "$kb" "$t" "rm -rf $(qpath "$p")" "$note"
+    emit "$kb" project rm "$p" "$t - $how"
   done
 fi
 
@@ -607,11 +640,20 @@ remove() {
 freekb() { command df -Pk "$H" | tail -1 | awk '{print $4}'; }
 
 # Biggest first, one record per action; paths outside $HOME are never offered.
-R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); N=0
+R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); R_DT=(); R_IX=(); N=0
+labeldate() { # level kind label -> the date a row was emitted with; a date in a path or name is not it
+  local m d
+  case $1:$2 in project:rm) m=", modified " ;; review:cmd) m=" - " ;; *) return ;; esac
+  case $3 in *"$m"*) ;; *) return ;; esac
+  d=${3##*"$m"}; d=${d#last ran }; d=${d#created }; d=${d#tagged }; d=${d#built }; d=${d:0:10}
+  case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) printf '%s' "$d" ;; esac
+}
 while IFS=$'\t' read -r kb lv kd tg lb; do
   [ -n "$kd" ] || continue
   case $kd in rm|rmc) safe_path "$tg" || continue ;; esac
-  R_KB[N]=$kb; R_LV[N]=$lv; R_KD[N]=$kd; R_TG[N]=$tg; R_LB[N]=$lb; R_SEL[N]=0; N=$((N + 1))
+  R_KB[N]=$kb; R_LV[N]=$lv; R_KD[N]=$kd; R_TG[N]=$tg; R_LB[N]=$lb; R_SEL[N]=0; R_IX[N]=$N
+  R_DT[N]=$(labeldate "$lv" "$kd" "$lb")
+  N=$((N + 1))
 done <<< "$(sort -t$'\t' -k1,1nr "$REC" | awk -F'\t' 'NF>=5 && !seen[$3 FS $4]++')"
 # cmd records are run with bash -c: keep the file that holds them around no longer than needed.
 rm -f "$REC"; REC=""
@@ -644,6 +686,24 @@ size_col() { # kb -> 7-wide size, colored by magnitude; "-" when unknown
 # The screen is redrawn on every key: format sizes once here, as each human call starts awk.
 R_SZ=(); for ((i = 0; i < N; i++)); do R_SZ[i]=$(size_col "${R_KB[i]}"); done
 SELH=$(human 0)
+SORT=size
+
+resort() { # rows by $SORT: date (oldest first, undated last by size) or size (as loaded); the cursor keeps its item
+  local i j k at=${R_IX[cur]} order
+  local -a kb lv kd tg lb sel sz dt ix
+  order=$(for ((i = 0; i < N; i++)); do
+      k=0; [ "$SORT" = date ] && k=${R_DT[i]:-9999-99-99}
+      printf '%s\t%s\t%s\n' "$k" "${R_IX[i]}" "$i"
+    done | sort -t$'\t' -k1,1 -k2,2n | cut -f3)
+  j=0
+  for i in $order; do
+    kb[j]=${R_KB[i]}; lv[j]=${R_LV[i]}; kd[j]=${R_KD[i]}; tg[j]=${R_TG[i]}; lb[j]=${R_LB[i]}
+    sel[j]=${R_SEL[i]}; sz[j]=${R_SZ[i]}; dt[j]=${R_DT[i]}; ix[j]=${R_IX[i]}; j=$((j + 1))
+  done
+  R_KB=("${kb[@]}"); R_LV=("${lv[@]}"); R_KD=("${kd[@]}"); R_TG=("${tg[@]}"); R_LB=("${lb[@]}")
+  R_SEL=("${sel[@]}"); R_SZ=("${sz[@]}"); R_DT=("${dt[@]}"); R_IX=("${ix[@]}")
+  for ((i = 0; i < N; i++)); do [ "${R_IX[i]}" -eq "$at" ] && cur=$i; done
+}
 
 draw() {
   local rows cols h i end mark tag tc lb w out
@@ -655,8 +715,8 @@ draw() {
   [ $cur -ge $((top + h)) ] && top=$((cur - h + 1))
   end=$((top + h)); [ $end -gt $N ] && end=$N
   w=$((cols - 26)); [ $w -lt 10 ] && w=10
-  out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $SELH   ($((cur + 1))/$N)${ESC}[K"$'\n'
-  out+="${C_DIM}space select   a all/none   y delete selected   q quit   up/down j/k move${C_RST}${ESC}[K"$'\n'
+  out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $SELH   ($((cur + 1))/$N)   sorted by $SORT${ESC}[K"$'\n'
+  out+="${C_DIM}space select   a all/none   s sort by size/date   y delete selected   q quit   up/down j/k move${C_RST}${ESC}[K"$'\n'
   for ((i = top; i < end; i++)); do
     if [ "${R_SEL[i]}" -eq 1 ]; then mark="${C_GRN}[x]${C_RST}"; else mark="[ ]"; fi
     case ${R_LV[i]} in review) tc=$C_YEL ;; *) tc=$C_CYN ;; esac
@@ -714,9 +774,10 @@ while :; do
     "$ESC")
       # Read the whole sequence: Ctrl/Shift+arrows send ESC [ 1 ; 5 A, and a fixed two-byte read
       # left "A" behind as the select-all key. Parameter bytes are digits and ; : < = > ?.
-      # Some terminals send Alt+Up as ESC ESC [ A; the Linux console sends F1 as ESC [ [ A.
-      c=$ESC; k2=""
-      while [ "$c" = "$ESC" ]; do IFS= read -rsn1 -t 1 c || c=""; done
+      # Some terminals send Alt+Up as ESC ESC [ A (read whole, then ignored like Ctrl+Up); the
+      # Linux console sends F1 as ESC [ [ A.
+      c=$ESC; k2=""; alt=-1
+      while [ "$c" = "$ESC" ]; do alt=$((alt + 1)); IFS= read -rsn1 -t 1 c || c=""; done
       if [ "$c" = "[" ] || [ "$c" = O ]; then
         k2=$c
         while IFS= read -rsn1 -t 1 c; do
@@ -725,6 +786,7 @@ while :; do
           case $c in [0-9\;:\<=\>?]) ;; *) break ;; esac
         done
       fi
+      [ "$alt" -eq 0 ] || k2=""
       case $k2 in
         '[A'|'OA') [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
         '[B'|'OB') [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
@@ -733,6 +795,7 @@ while :; do
     j) [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
     ' ') toggle; [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
     a|A) select_all ;;
+    s|S) if [ "$SORT" = size ]; then SORT="date"; else SORT="size"; fi; resort ;;
     y|Y) [ $NSEL -gt 0 ] && confirm && break ;;
     q|Q) leave_ui; STAGE=finished; echo "Nothing was deleted."; exit 0 ;;
   esac

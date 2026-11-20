@@ -24,7 +24,10 @@ prompt.
 - **Project build outputs** (optional, `-p`): `node_modules`, `target`,
   `.next`, `.venv`, `__pycache__`, `Pods`, ... under the directories you name.
   Hidden dirs at the top of `~`, `~/Library` and `~/Android` are skipped (tool
-  installs) unless you name them.
+  installs) unless you name them. Each row shows when the project last changed
+  (its newest file outside build outputs and `.git`) and the size deleting
+  frees: files hard-linked from elsewhere (pnpm's store) stay, and the note
+  says how much.
 - **Largest directories** in `~/Library` (macOS) or `~/.local/share` /
   `~/.config` (Linux), and the largest dot-directories in `~`.
 
@@ -79,8 +82,8 @@ After the report, `cacheback` asks `Delete some of these now? [y/N]`. Answer
 
 <!-- markdownlint-disable MD013 -->
 ```text
-cacheback  2 selected, 3.9G   (2/48)
-space select   a all/none   y delete selected   q quit   up/down j/k move
+cacheback  2 selected, 3.9G   (2/48)   sorted by size
+space select   a all/none   s sort by size/date   y delete selected   q quit   up/down j/k move
   [x]    2.4G  [cache]   ~/.local/share/pnpm - pnpm store / global: pnpm store prune
 > [x]    1.5G  [cache]   ~/Library/Caches/ms-playwright - Playwright browsers
   [ ]    187M  [review]  ~/Library/Caches/unknownapp - not a known cache
@@ -92,6 +95,7 @@ space select   a all/none   y delete selected   q quit   up/down j/k move
 | `↑` `↓` / `j` `k` | move |
 | `space` | select / unselect |
 | `a` | select all / none |
+| `s` | sort by size, or by date (oldest first; rows without a date last) |
 | `y` | show what will run, then ask `[y/N]` before deleting |
 | `q` | quit without deleting |
 
