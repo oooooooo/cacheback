@@ -14,6 +14,7 @@ unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTU
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
   GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
+E=$'\033'   # sed's \x1b is GNU only
 fail=0
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
 f() { mkdir -p "${1%/*}"; head -c "$2" /dev/urandom > "$1"; }
@@ -118,9 +119,9 @@ f "$T/src/a-rather-long-project-name/with/a/deep/path/node_modules/a" 300000
 stamp "$T/src/a-rather-long-project-name" 202403030000
 out=$(printf 'y\nq' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1))
 frame=${out##*cacheback  }
-check eval 'printf "%s\n" "$frame" | sed -n 2p | sed "s/\x1b\[K//" | awk "{ exit length(\$0) > 80 }"'
+check eval 'printf "%s\n" "$frame" | sed -n 2p | sed "s/$E\[K//" | awk "{ exit length(\$0) > 80 }"'
 check eval 'printf "%s\n" "$frame" | sed -n 2p | grep -q "q quit"'
-check eval 'printf "%s\n" "$frame" | grep "a-rather-long" | sed "s/\x1b\[K//" | grep -q "2024-03-03"'
+check eval 'printf "%s\n" "$frame" | grep "a-rather-long" | sed "s/$E\[K//" | grep -q "2024-03-03"'
 cleanup
 
 CASE="selected before one sort: the confirmation shows those items, sizes and commands"; setup
@@ -134,7 +135,7 @@ conf=${out##*About to run (sizes as of the scan):}; conf=${conf%%\[y/N\]*}
 hs() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if (k>=1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
 c=$(du -sk "$T/.cache/unknownapp" | cut -f1); t=$(du -sk "$T/.local/share/Trash" | cut -f1)
 want=$(printf '  %7s  %s\n  %7s  %s\n\nDelete 2 item(s), about %s? ' "$(hs "$c")" "rm -rf ~/.cache/unknownapp" \
-  "$(hs "$t")" "rm -rf ~/.local/share/Trash/*" "$(hs $((c + t)))")
+  "$(hs "$t")" "find ~/.local/share/Trash -mindepth 1 -delete" "$(hs $((c + t)))")
 check eval '[ "$(printf "%s" "$conf" | sed "1d")" = "$want" ]'
 cleanup
 

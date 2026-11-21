@@ -160,7 +160,9 @@ KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
 ```
 
 - Known caches: `cache_kind` classifies the hint (`cache_emit` uses it).
-  `rm -rf <same path>[ ...]` → `rm`, `rm -rf <path>/*` → `rmc`, an exact match
+  `rm -rf <same path>[ ...]` → `rm`, `find <path> -mindepth 1 -delete` → `rmc`
+  (not `rm -rf <path>/*`: `*` skips hidden entries, which `remove` deletes and
+  the size counts; the label reads `<path> (contents)`), an exact match
   in its command whitelist → `cmd`; anything else is not emitted. Add new safe,
   non-sudo cache commands to that whitelist.
 - Project scan: `rm`, level `project`. Docker containers and images: `cmd`,
@@ -235,6 +237,7 @@ tests/run.sh                    # all tests/test_*.sh (sandbox HOME, stubs)
 ./cacheback -q                  # mac run (~30 s)
 CB_OS=linux ./cacheback -q      # Linux branch smoke test
 ./cacheback -q -p ~/work        # project scan
+tests/macos_check.sh            # Mac: bash -n, tests, real report
 ```
 
 Tests build a throwaway `HOME` with `mktemp -d` and replace tools (`npm`,
@@ -295,7 +298,7 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
         that are not re-downloadable.
   - [ ] Playwright/Puppeteer `rm` ignores "(if unused)"; they are browser
         builds pinned per tool version.
-  - [ ] `rmc` deletes hidden entries while the confirmation shows `/*`.
+  - [x] `rmc` deletes hidden entries while the confirmation shows `/*`.
   - [ ] `-t` emits `rm` records outside `$HOME`.
 - [ ] Ideas not implemented yet (from a Codex review): `$TMPDIR` /
       `DARWIN_USER_CACHE_DIR` on macOS, Docker buildx builders

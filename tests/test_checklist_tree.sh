@@ -13,6 +13,7 @@ unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTU
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
   GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
+E=$'\033'   # sed's \x1b is GNU only
 fail=0
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
 f() { mkdir -p "${1%/*}"; head -c "$2" /dev/urandom > "$1"; }
@@ -31,7 +32,7 @@ kb() { du -sk "$1" | cut -f1; }
 # The tree screen: from its header to the next list frame.
 tree() { local t=${1#*tree of }; printf '%s\n' "${t%%cacheback  *}"; }
 # Rows of the tree: "size name" with the drawing removed.
-rows() { tree "$1" | sed -n '2,$p' | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' |
+rows() { tree "$1" | sed -n '2,$p' | sed -E "s/$E\[[0-9;]*[A-Za-z]//g" |
   awk 'NF { s = $1; n = $NF; if (s ~ /^[0-9.]+[KMG]$/) print s, n }'; }
 want="$(hs "$(kb "$N")") node_modules
 $(hs "$(kb "$N/.pnpm")") .pnpm
@@ -61,7 +62,7 @@ check eval '[ ! -e "$T/npm-called" ]'
 
 CASE="the key help names the tree and fits 80 columns"
 out=$(keys '')
-line=$(printf '%s\n' "${out##*cacheback  }" | sed -n 2p | sed 's/\x1b\[K//')
+line=$(printf '%s\n' "${out##*cacheback  }" | sed -n 2p | sed "s/$E\[K//")
 check eval 'printf "%s\n" "$line" | grep -q "l tree"'
 check eval '[ "${#line}" -le 80 ]'
 
@@ -106,7 +107,7 @@ out=$(keys 'lx')
 check eval 'tree "$out" | head -1 | grep -q "hard links counted in full"'
 
 CASE="a row that deletes contents (rmc); a target gone since the scan"
-f "$T/.local/share/Trash/files/big/x" 6000000      # the largest: the first row; rm -rf ~/.local/share/Trash/*
+f "$T/.local/share/Trash/files/big/x" 6000000      # the largest: the first row; an rmc row
 out=$(keys 'lx')
 check eval 'tree "$out" | head -1 | grep -q "^~/.local/share/Trash "'
 check eval 'rows "$out" | grep -q " files$"'

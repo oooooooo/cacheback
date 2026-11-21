@@ -202,7 +202,7 @@ cache_kind() { # path hint -> rm | rmc | cmd | (empty: not offered for deletion)
   local sp qp; sp=$(short "$1"); qp=$(qpath "$1")
   case $2 in
     "rm -rf $sp"|"rm -rf $sp "*|"rm -rf $qp"|"rm -rf $qp "*) echo rm ;;
-    "rm -rf $sp/*")             echo rmc ;;
+    "find $sp -mindepth 1 -delete") echo rmc ;;
     "npm cache clean --force"|"npm cache npx rm --force"|"yarn cache clean"|"pnpm store prune"|\
     "bun pm cache rm"|\
     "uv cache clean"|"python -m pip cache purge"|"ccache --clear"|"go clean -modcache"|\
@@ -215,7 +215,7 @@ cache_emit() { # kb path desc hint
   local sp; sp=$(short "$2")
   case $(cache_kind "$2" "$4") in
     rm)  emit "$1" cache rm "$2" "$sp - $3" ;;
-    rmc) emit "$1" cache rmc "$2" "$sp/* - $3" ;;
+    rmc) emit "$1" cache rmc "$2" "$sp (contents) - $3" ;;
     cmd) emit "$1" cache cmd "$4" "$sp - $3: $4" ;;
   esac
 }
@@ -267,7 +267,7 @@ $H/.gem|RubyGems|gem list; gem uninstall <gem> --version <version>
 $H/.colima|Colima VMs|colima delete (removes the VM)
 $H/.ollama/models|Ollama models|ollama rm <model>
 $H/.vagrant.d/boxes|Vagrant boxes|vagrant box list; vagrant box remove <box> --box-version <version>
-$H/.terraform.d/plugin-cache|Terraform plugin cache|rm -rf ~/.terraform.d/plugin-cache/*
+$H/.terraform.d/plugin-cache|Terraform plugin cache|find ~/.terraform.d/plugin-cache -mindepth 1 -delete
 $H/.aws/cli/cache|AWS CLI cache|rm -rf ~/.aws/cli/cache
 EOF
 )
@@ -291,7 +291,7 @@ $L/Caches/Mozilla.sccache|sccache|stop builds, then rm -rf ~/Library/Caches/Mozi
 $L/Caches/bazel|Bazel output base|bazel clean --expunge (per workspace)
 /private/var/tmp/_bazel_$USER|Bazel output base (old Bazel)|bazel clean --expunge (per workspace)
 $L/pnpm/store|pnpm store|pnpm store prune
-$L/Logs|User logs|rm -rf ~/Library/Logs/*
+$L/Logs|User logs|find ~/Library/Logs -mindepth 1 -delete
 /Library/Logs/DiagnosticReports|System crash reports|review, then sudo rm the old reports
 /cores|Core dumps|sudo rm -f /cores/core.*
 $L/Android/sdk|Android SDK|Android Studio > Settings > Languages & Frameworks > Android SDK
@@ -316,7 +316,7 @@ EOF
 )
 
 LINUX=$(cat <<EOF
-$H/.local/share/Trash|Trash|rm -rf ~/.local/share/Trash/*
+$H/.local/share/Trash|Trash|find ~/.local/share/Trash -mindepth 1 -delete
 $C/yarn|Yarn cache|yarn cache clean
 $C/Homebrew|Homebrew cache|rm -rf $(qpath "$C/Homebrew")
 $C/go-build|Go build cache|go clean -cache
@@ -932,7 +932,7 @@ select_all() {
 action() { # i -> human-readable action
   case ${R_KD[$1]} in
     rm)  printf 'rm -rf %s' "$(qpath "${R_TG[$1]}")" ;;
-    rmc) printf 'rm -rf %s/*' "$(qpath "${R_TG[$1]}")" ;;
+    rmc) printf 'find %s -mindepth 1 -delete' "$(qpath "${R_TG[$1]}")" ;;
     cmd) printf '%s' "${R_TG[$1]}" ;;
   esac
 }
