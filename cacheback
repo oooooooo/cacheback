@@ -7,7 +7,7 @@
 # Without a terminal, or with -n, nothing is ever deleted.
 #
 # Checklist keys: up/down or j/k move, space select, a all/none, s sort by size or date (oldest
-# first), y delete selected, q quit
+# first), l or right shows what an item holds (like dust), y delete selected, q quit
 #
 # Installed tool versions (Node, Python, SDKs, ...) are never offered: which one is still in
 # use cannot be told reliably. Their folders show up with a hint for the tool that manages them.
@@ -517,6 +517,58 @@ XR=(); command xargs -r true </dev/null >/dev/null 2>&1 && XR=(-r)
 ART=(-name node_modules -o -name target -o -name .next -o -name .turbo -o -name .parcel-cache
   -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache -o -name __pycache__ -o -name .venv
   -o -name .gradle -o -name .dart_tool -o -name Pods)
+# Dirs of ~ that hold installed tools, not projects: -p never offers what is inside them, even
+# when a root names them (-p ~/.nvm would offer each Node version's global packages). Hidden dirs
+# not listed here (~/.work) are scanned when named. Kept in sync with AGENTS.md "Tool dirs".
+TOOLDIRS=(
+  # version managers and language toolchains
+  .asdf .cabal .cargo .deno .dotnet .elan .ghcup .gem .jenv .julia .nodenv .nvm .opam .pyenv
+  .rbenv .rustup .rye .sdkman .stack .volta .bun .pub-cache .dartServer .gradle .m2 .nuget
+  .composer .cocoapods go/pkg .conda miniconda3 anaconda3 miniforge3 mambaforge .fnm .fvm fvm
+  .jdks .virtualenvs .pixi .mamba micromamba n .npm-global .npm-packages .linuxbrew opt emsdk
+  # package caches, stores and per-user installs (pnpm/yarn global, pipx, mise)
+  .npm .pnpm-store .yarn .cache .local .config Library/pnpm Library/Caches
+  # editors, their remote servers and AI agents (extensions ship node_modules)
+  .vscode .vscode-server .vscode-insiders .cursor .cursor-server .windsurf .windsurf-server
+  .zed .claude .codex .gemini .copilot .vscode-oss .codeium .kiro .trae .positron
+  # SDKs, devices and containers
+  .android Android Library/Android .platformio .arduino15 .espressif .mozbuild .docker .colima
+  .minikube .kube .vagrant.d .terraform.d .ollama .ccache .aws .var snap
+  # the app data of macOS
+  "Library/Application Support" Library/Developer Library/Containers
+)
+toolpaths() { # -> TOOLP: the tool dirs by physical path, also where a symlink (dotfiles, another
+  # disk) or the tool's variable puts them, lowercase on macOS. Never ~ or a dir above it.
+  local t v x y list="" gp=()
+  for t in "${TOOLDIRS[@]}"; do
+    list+="$HP/$t"$'\n'
+    if [ -e "$H/$t" ] && x=$(phys "$H/$t"); then list+="$x"$'\n'; fi
+  done
+  for v in NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME \
+      PYENV_ROOT RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME \
+      POETRY_HOME MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX; do
+    x=${!v:-}; [ -n "$x" ] || continue
+    list+="$x"$'\n'; if y=$(phys "$x"); then list+="$y"$'\n'; fi
+  done
+  IFS=: read -r -a gp <<< "${GOPATH:-}"   # a list; modules and builds live in each pkg dir
+  for x in "${gp[@]}"; do
+    [ -n "$x" ] || continue
+    list+="$x/pkg"$'\n'; if y=$(phys "$x/pkg"); then list+="$y"$'\n'; fi
+  done
+  [ "$OS" = mac ] && list=$(printf '%s' "$list" | tr '[:upper:]' '[:lower:]')
+  TOOLP=()
+  while IFS= read -r x; do
+    x=${x%/}; [ -n "$x" ] || continue
+    case $HPC/ in "$x"/*) continue ;; esac   # N_PREFIX=~ must not hide every project
+    TOOLP+=("$x")
+  done <<< "$list"
+}
+intool() { # physical path: true if it is a tool dir of ~ or inside one (TOOLP: their paths)
+  local t x=$1
+  [ "$OS" = mac ] && x=$(printf '%s' "$x" | tr '[:upper:]' '[:lower:]')
+  for t in "${TOOLP[@]}"; do case $x/ in "$t"/*) return 0 ;; esac; done
+  return 1
+}
 links() { # dir -> "device:inode links blocks" of its files that have other links
   # A file is device:inode; inode numbers repeat across the filesystems mounted inside a dir.
   find "$1" -type f -links +1 -print0 2>/dev/null | xargs -0 "${ST[@]}" "$ST_I" 2>/dev/null
@@ -578,6 +630,18 @@ pick_dirs() { # "bound<TAB>dir" lines, largest bound first -> "freed<TAB>shared<
     case $seen in *$'\n'"$pp"/*) dup=1 ;; esac
     [ "$dup" -eq 0 ] || continue
     seen+="$pp"$'\n'
+    intool "$pp" && continue
+    # An npm prefix (n, a Node build, .npmrc's prefix): lib/node_modules with no package.json in
+    # lib/ holds globally installed packages. A project's node_modules sits next to its package.json.
+    case $pp in */lib/node_modules) [ -e "${pp%/node_modules}/package.json" ] || continue ;; esac
+    # Inside an emsdk checkout (emsdk.py at its top), wherever it is: emcc needs its node_modules.
+    a=$pp; dup=0
+    while :; do
+      [ -e "$a/emsdk.py" ] && { dup=1; break; }
+      case $a in "$HP"|/*/*) ;; *) break ;; esac
+      [ "$a" = "$HP" ] && break; a=${a%/*}
+    done
+    [ "$dup" -eq 0 ] || continue
     case $pp in "$HP"/*) p=$H/${pp#"$HP"/} ;; esac
     kb=$(sizekb "$p"); case $kb in ''|*[!0-9]*) continue ;; esac
     # Freed by deleting this dir alone: files with links outside it stay.
@@ -621,6 +685,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   # Roots in their logical absolute form (pwd without -P keeps symlinks, so results stay under
   # $HOME) and physical form (RPHYS, lowercase on macOS like HPC: names there ignore case).
   ROOTS=(); RPHYS=(); HPC=$HP; [ "$OS" = mac ] && HPC=$(printf '%s' "$HP" | tr '[:upper:]' '[:lower:]')
+  toolpaths
   for root in "${PROJECT_DIRS[@]}"; do
     root=${root/#\~/$H}
     [ -d "$root" ] || { echo "  (not found: $root)"; continue; }
@@ -630,6 +695,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
     while :; do case $root in //*) root=${root#/} ;; *) break ;; esac; done
     while :; do case $rp in //*) rp=${rp#/} ;; *) break ;; esac; done
     [ "$OS" = mac ] && rp=$(printf '%s' "$rp" | tr '[:upper:]' '[:lower:]')
+    intool "$rp" && { echo "  (skipped: $(short "$root") is a tool dir: installed tools are not offered)"; continue; }
     ROOTS+=("$root"); RPHYS+=("$rp")
   done
   i=0
@@ -832,7 +898,7 @@ draw() {
   # A date column when any row has one: the label is cut to the width, and dated labels are long.
   w=$((cols - 26)); [ "$HASDT" -eq 1 ] && w=$((w - 12)); [ $w -lt 10 ] && w=10
   out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $SELH   ($((cur + 1))/$N)   sorted by $SORT${ESC}[K"$'\n'
-  out+="${C_DIM}space select  a all/none  s sort size/date  y delete  q quit  up/down j/k move${C_RST}${ESC}[K"$'\n'
+  out+="${C_DIM}space select  a all/none  s sort  l tree  y delete  q quit  up/down j/k move${C_RST}${ESC}[K"$'\n'
   for ((i = top; i < end; i++)); do
     if [ "${R_SEL[i]}" -eq 1 ]; then mark="${C_GRN}[x]${C_RST}"; else mark="[ ]"; fi
     case ${R_LV[i]} in review) tc=$C_YEL ;; *) tc=$C_CYN ;; esac
@@ -912,6 +978,59 @@ readkey() { # one key from the terminal -> KEY: the character, or up/down/right/
   esac
 }
 
+tree_view() { # what the current row holds, like dust: dirs two levels down, largest first, with
+  # sizes and bars (measured now); any key goes back. Only du reads the disk.
+  local t=${R_TG[cur]} rows cols out
+  # shellcheck disable=SC2046  # word-split "rows cols" into $1 $2
+  set -- $(stty size 2>/dev/null); rows=${1:-0}; cols=${2:-0}
+  [ "$rows" -gt 0 ] || rows=24; [ "$cols" -gt 0 ] || cols=80
+  out="${ESC}[H${ESC}[J${C_BLD}tree of${C_RST} "
+  if [ "${R_KD[cur]}" = cmd ]; then
+    out+="${R_LB[cur]}"$'\n'"  This row runs a command: $t"$'\n'"  It has no tree."$'\n'
+  else
+    out+="$(short "$t")  ${C_DIM}(sizes now, hard links counted in full, two levels down; any key: back)${C_RST}"$'\n'
+    printf '%s' "$out  measuring...${ESC}[K"
+    # du's errors (unreadable dirs) come with its output: their sizes are too low, and the note
+    # says so. The root goes in by the environment: awk -v reads backslashes as escapes.
+    out+=$(DU -k -d 2 -- "$t" 2>&1 | CB_TROOT=$t awk -F'\t' -v max=$((rows - 3)) '
+      function hum(k) { if (k >= 1048576) return sprintf("%.1fG", k / 1048576)
+        if (k >= 1024) return sprintf("%.0fM", k / 1024); return sprintf("%dK", k) }
+      function bar(k,   n, s, i) { n = rk > 0 ? int(k * 20 / rk + 0.5) : 0; s = ""
+        for (i = 0; i < 20; i++) s = s (i < n ? "█" : " "); return s }
+      function out(s) { if (shown < max - 1) { print s; shown++ } else cut++ }
+      function kids(par, pre,   c, m, i, x, best, n, last) {
+        m = split(ch[par], c, SUBSEP)                 # c[1] is empty: ch[] starts with SUBSEP
+        for (n = 0; n < m - 1 && n < 10; n++) {       # the 10 largest, picked one by one
+          best = 0
+          for (i = 2; i <= m; i++) if (c[i] != "" && (best == 0 || sz[c[i]] > sz[c[best]])) best = i
+          x = c[best]; c[best] = ""
+          last = (n == m - 2)                       # with more than 10, the "more" line is last
+          out(sprintf("%7s  %s  %s%s", hum(sz[x]), bar(sz[x]), pre (last ? "└─ " : "├─ "), nm[x]))
+          if (lv[x] == 1) kids(x, pre (last ? "   " : "│  "))
+        }
+        if (m - 1 > 10) out(sprintf("%7s  %20s  %s└─ ... %d more", "", "", pre, m - 11))
+      }
+      BEGIN { root = ENVIRON["CB_TROOT"] }
+      /^du: / { err++; next }
+      # A name with a newline splits its du line: the first part names another dir. Both go.
+      $0 !~ /^[0-9]+\t/ { if (prev != "") bad[prev] = 1; next }
+      { p = $2; prev = "" }
+      p == root { rk = $1; next }
+      index(p, root "/") != 1 { next }
+      { rel = substr(p, length(root) + 2); prev = rel; n = split(rel, q, "/")
+        sz[rel] = $1; nm[rel] = q[n]; lv[rel] = n; par[rel] = (n == 1 ? "" : q[1]) }
+      END {
+        if (rk == "") { print "  It cannot be read now (gone, or no permission)."; exit }
+        for (x in sz) if (!(x in bad) && !(par[x] in bad)) ch[par[x]] = ch[par[x]] SUBSEP x
+        k = split(root, r, "/"); out(sprintf("%7s  %s  %s", hum(rk), bar(rk), r[k])); kids("", "")
+        if (err) print "  Some dirs could not be read (no permission): their sizes are too low."
+        if (cut) printf "  ... %d more lines (a taller terminal shows more)\n", cut
+      }')$'\n'
+  fi
+  printf '%s' "$out"
+  readkey || :
+}
+
 enter_ui
 while :; do
   draw
@@ -919,6 +1038,7 @@ while :; do
   case $KEY in
     up|k) [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
     down|j) [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
+    right|l) tree_view ;;
     ' ') toggle; [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
     a|A) select_all ;;
     s|S) if [ "$SORT" = size ]; then SORT="date"; else SORT="size"; fi; resort ;;

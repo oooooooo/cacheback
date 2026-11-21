@@ -102,13 +102,47 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
 6. Largest directories (skipped with `-q`), then notes (Full Disk Access,
    sudo, WSL VHDX).
 7. The delete prompt and checklist. `s` sorts rows by the date they were
-   emitted with (`labeldate`: after `, modified` in project labels, after ` -
-   ` in Docker labels; not a date in a path or name), oldest first and
-   undated last, or by size; dates get their own column so a cut label does
-   not hide them. Keys come from `readkey`. Escape sequences are read whole
-   (Ctrl/Alt/Shift arrows, function keys) and ignored unless they are plain
-   arrows: a fixed two-byte read left the final `A` as the select-all key.
-   `read -t` takes whole seconds only on bash 3.2.
+   emitted with (`labeldate`: after `, modified` in project labels, after
+   ` - ` in Docker labels; not a date in a path or name), oldest first and
+   undated last, or by size; dates get their own column so a cut label
+   does not hide them. `l` or right (`tree_view`) shows what a path row
+   holds: `du -k -d 2` measured now, largest first, 10 per dir, with bars;
+   it reads only, counts hard links in full (so it may show more than the
+   row), and a `cmd` row shows its command. Keys come from
+   `readkey`. Escape sequences are read whole (Ctrl/Alt/Shift arrows,
+   function keys) and ignored unless they are plain arrows: a fixed two-byte
+   read left the final `A` as the select-all key. `read -t` takes whole
+   seconds only on bash 3.2.
+
+### Tool dirs (`TOOLDIRS`)
+
+`-p` never offers anything inside these dirs of `~`, even when a root names
+them: they hold installed tools (each Node version's global packages, Go
+modules, conda environments, editor extensions), not a project's output, and
+installed versions are never offered. `toolpaths` also adds where a listed
+dir resolves (a symlink into dotfiles or onto another disk) and where the
+tools' variables put them (`NVM_DIR`, `CARGO_HOME`, `PNPM_HOME`, `GOPATH`'s
+`pkg`, ...; never `~` itself, as `N_PREFIX=~` would hide every project).
+Wherever they are, `lib/node_modules` without `lib/package.json` is an npm
+prefix (n, a Node build, `.npmrc`'s `prefix`) and a dir with `emsdk.py` at its
+top is an emsdk checkout. A root inside a tool dir is reported as skipped.
+Matched by physical path (case-insensitively on macOS); a bind mount of `~`
+is not resolved (its records fall outside `$HOME` and are dropped, but the
+report still prints them). Other hidden dirs (`-p ~/.work`) are scanned
+when named; all hidden dirs are pruned when the walk enters `~` from above.
+
+<!-- markdownlint-disable MD013 -->
+| Group | Dirs |
+| --- | --- |
+| Version managers, toolchains | `.asdf` `.cabal` `.cargo` `.deno` `.dotnet` `.elan` `.ghcup` `.gem` `.jenv` `.julia` `.nodenv` `.nvm` `.opam` `.pyenv` `.rbenv` `.rustup` `.rye` `.sdkman` `.stack` `.volta` `.bun` `.pub-cache` `.dartServer` `.gradle` `.m2` `.nuget` `.composer` `.cocoapods` `go/pkg` `.conda` `miniconda3` `anaconda3` `miniforge3` `mambaforge` `.fnm` `.fvm` `fvm` `.jdks` `.virtualenvs` `.pixi` `.mamba` `micromamba` `n` `.npm-global` `.npm-packages` `.linuxbrew` `opt` |
+| Package caches, stores, per-user installs | `.npm` `.pnpm-store` `.yarn` `.cache` `.local` `.config` `Library/pnpm` `Library/Caches` |
+| Editors, remote servers, AI agents | `.vscode` `.vscode-server` `.vscode-insiders` `.cursor` `.cursor-server` `.windsurf` `.windsurf-server` `.zed` `.claude` `.codex` `.gemini` `.copilot` `.vscode-oss` `.codeium` `.kiro` `.trae` `.positron` |
+| SDKs, devices, containers | `.android` `Android` `Library/Android` `.platformio` `.arduino15` `.espressif` `.mozbuild` `.docker` `.colima` `.minikube` `.kube` `.vagrant.d` `.terraform.d` `.ollama` `.ccache` `.aws` `.var` (Flatpak) `snap` |
+| macOS app data | `Library/Application Support` `Library/Developer` `Library/Containers` |
+<!-- markdownlint-enable MD013 -->
+
+Add a dir here and in `TOOLDIRS` together, with a case in
+`tests/test_tool_dirs_safe.sh` when it adds a new kind.
 
 ### Records (`-t` output and the delete checklist)
 
@@ -246,8 +280,9 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
         installed package managers (`~/.cache/node`).
   - [x] `LISTED` holds only known paths above the threshold, so a known
         child can become an "Other items" `rm` (not reproduced; timing).
-  - [ ] `-p` matches names only: `~/Applications/*.app`, conda, Homebrew,
-        `~/go/pkg/mod` and `src/docs/target` (no project marker) are offered.
+  - [ ] `-p` matches names only: `~/Applications/*.app`, Homebrew and
+        `src/docs/target` (no project marker) are offered (conda and
+        `~/go/pkg` are tool dirs now).
         Land marker gating (docs/candidates.md section 0).
   - [ ] `cmd` records run in the caller's directory and are not bound to the
         measured path (`npm_config_cache`, `.npmrc`, Yarn Berry project

@@ -85,6 +85,77 @@ for h in "$P/w/target" "$P/w/target/me"; do
   printf '%s\n' "$sec" | grep -q '~/src/a/node_modules' || { echo "FAIL: HOME=$h: project not listed"; fail=1; }
 done
 rm -rf "$P/w"
+# Tool dirs named with -p are not scanned either: what they hold is installed (global npm
+# packages per Node version, Go modules, conda envs, editor servers), not a project's output.
+for d in .nvm/versions/node/v20/lib/node_modules .volta/tools/image/node/20/lib/node_modules \
+    .config/yarn/global/node_modules .local/share/pnpm/global/5/node_modules go/pkg/mod/x/node_modules \
+    miniconda3/pkgs/x/node_modules .vscode-server/extensions/x/node_modules .cargo/registry/x/target; do
+  mk "$T/$d"
+  r=${d%%/*}; [ "$r" = go ] && r=go/pkg
+  t=$(cb -t -p "$T/$r" | awk -F'\t' '$2=="project"{print $4}')
+  [ -z "$t" ] || { echo "FAIL: -p ~/$r offers: $t"; fail=1; }
+  t=$(cb -t -p "$T/$d/.." | awk -F'\t' '$2=="project"{print $4}')
+  [ -z "$t" ] || { echo "FAIL: -p ~/$d/.. offers: $t"; fail=1; }
+done
+# Hidden tool dirs missed at first (npm's documented prefix, fnm, VSCodium, Flatpak, ...), named
+# with -p, and tool places outside hidden dirs found by -p ~ (n, ~/opt/anaconda3, micromamba).
+for d in .npm-global/lib/node_modules .npm-packages/lib/node_modules .fnm/node-versions/v20/installation/lib/node_modules \
+    .vscode-oss/extensions/x/node_modules .linuxbrew/lib/node_modules .codeium/windsurf/x/node_modules \
+    .virtualenvs/x/lib/__pycache__ .var/app/x/node_modules .pixi/envs/x/node_modules .mamba/pkgs/x/__pycache__ \
+    .jdks/x/target .fvm/versions/3/.dart_tool .kiro/extensions/x/node_modules .trae/extensions/x/node_modules \
+    .positron/extensions/x/node_modules; do
+  mk "$T/$d"; r=${d%%/*}
+  t=$(cb -t -p "$T/$r" | awk -F'\t' '$2=="project"{print $4}')
+  [ -z "$t" ] || { echo "FAIL: -p ~/$r offers: $t"; fail=1; }
+done
+for d in n/lib/node_modules opt/anaconda3/pkgs/x/__pycache__ micromamba/envs/x/lib/node_modules \
+    fvm/versions/3/.dart_tool snap/code/x/node_modules; do mk "$T/$d"; done
+t=$(cb -t -p "$T" | awk -F'\t' '$2=="project"{print $4}')
+printf '%s\n' "$t" | grep -E "^$T/(n|opt|micromamba|fvm|snap)/" && { echo "FAIL: -p ~ offers tool places above"; fail=1; }
+printf '%s\n' "$t" | grep -qx "$T/src/app/node_modules" || { echo "FAIL: -p ~ no longer offers the project"; fail=1; }
+# A tool dir that is a symlink (dotfiles, or a disk outside ~), or moved by its environment
+# variable, is a tool dir too: by -p ~ or named, nothing inside it is offered or printed.
+mkdir -p "$T/dotfiles" "$P/outside"
+mk "$T/dotfiles/nvm/versions/node/v20/lib/node_modules"; rm -rf "$T/.nvm"; ln -s dotfiles/nvm "$T/.nvm"
+mk "$P/outside/cargo/registry/x/target"; ln -s "$P/outside/cargo" "$T/.cargo-link"
+rm -rf "$T/.cargo"; ln -s "$P/outside/cargo" "$T/.cargo"
+for root in "$T" "$T/.nvm" "$T/.cargo"; do
+  t=$(cb -t -p "$root" | awk -F'\t' '$2=="project"{print $4}')
+  printf '%s\n' "$t" | grep -E "/dotfiles/nvm/|/outside/cargo/|/\.nvm/|/\.cargo/" && { echo "FAIL: symlinked tool dir offered (-p $root)"; fail=1; }
+  rep=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$root" 2>&1)
+  printf '%s\n' "$rep" | grep -E -- "-> rm -rf .*(\.nvm|\.cargo|dotfiles/nvm|outside/cargo)/" && { echo "FAIL: symlinked tool dir printed (-p $root)"; fail=1; }
+done
+rm "$T/.cargo-link"
+mk "$T/dev/pkg/mod/x@v1/web/node_modules"; mk "$T/dev2/pkg/mod/y@v1/node_modules"; mk "$T/nodes/versions/node/v18/lib/node_modules"
+mk "$T/rust/registry/src/x/target"
+# N_PREFIX=~ (n installs into ~/bin and ~/lib) must not hide every project.
+t=$(cd "$T" && GOPATH="$T/dev:$T/dev2" NVM_DIR=$T/nodes CARGO_HOME=$T/rust N_PREFIX=$T HOME=$T CB_OS=linux PATH=$ND:/usr/bin:/bin \
+  "$CB" -t -p "$T" 2>/dev/null | awk -F'\t' '$2=="project"{print $4}')
+printf '%s\n' "$t" | grep -E "^$T/(dev|dev2)/pkg/|^$T/nodes/|^$T/rust/" && { echo "FAIL: a tool dir moved by its variable is offered"; fail=1; }
+printf '%s\n' "$t" | grep -qx "$T/src/app/node_modules" || { echo "FAIL: variables hid the project"; fail=1; }
+# Node itself installed outside the known dirs (n with N_PREFIX, emsdk): bin/node next to
+# lib/node_modules marks an install; emsdk is a tool dir.
+mk "$T/n2/lib/node_modules"; mkdir -p "$T/n2/bin"; : > "$T/n2/bin/node"
+mkdir -p "$T/emsdk/.git"; mk "$T/emsdk/node/22.16.0_64bit/lib/node_modules"; mk "$T/emsdk/upstream/emscripten/node_modules"
+t=$(cb -t -p "$T" | awk -F'\t' '$2=="project"{print $4}')
+printf '%s\n' "$t" | grep -E "^$T/(n2|emsdk)/" && { echo "FAIL: an installed Node's packages are offered"; fail=1; }
+# npm's prefix set in .npmrc (no bin/node, no variable): lib/node_modules without lib/package.json
+# is an install. A project whose lib/ has package.json, and a bin/node dir, stay offered.
+mk "$T/npm-global/lib/node_modules/tsc"
+mkdir -p "$T/w/p2/bin/node" "$T/w/p2/lib"; echo '{}' > "$T/w/p2/lib/package.json"; mk "$T/w/p2/lib/node_modules"
+# emsdk anywhere: emsdk.py marks it; its emscripten node_modules is needed by emcc.
+mkdir -p "$T/tools/emsdk"; : > "$T/tools/emsdk/emsdk.py"; mk "$T/tools/emsdk/upstream/emscripten/node_modules"
+echo '{}' > "$T/tools/emsdk/upstream/emscripten/package.json"
+t=$(cb -t -p "$T" | awk -F'\t' '$2=="project"{print $4}')
+printf '%s\n' "$t" | grep -E "^$T/(npm-global|tools)/" && { echo "FAIL: an npm prefix or emsdk is offered"; fail=1; }
+printf '%s\n' "$t" | grep -qx "$T/w/p2/lib/node_modules" || { echo "FAIL: a project's lib/node_modules is hidden"; fail=1; }
+# Naming a tool dir says why nothing is listed.
+rep=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$T/.gradle" -p "$T/src" 2>&1)
+printf '%s\n' "$rep" | grep -q "(skipped: ~/.gradle is a tool dir: installed tools are not offered)" ||
+  { echo "FAIL: no note for a named tool dir"; fail=1; }
+printf '%s\n' "$rep" | grep -q "~/src/app/node_modules" || { echo "FAIL: the next root was not scanned"; fail=1; }
+rm -rf "${T:?}/npm-global" "$T/w" "$T/tools"
+rm -rf "${T:?}/dev" "$T/dev2" "$T/nodes" "$T/rust" "$T/n2" "$T/emsdk" "$T/dotfiles" "$T/.nvm" "$T/.cargo"; fixture
 # A hidden dir named with -p is scanned as asked.
 cb -t -p "$T/.work" | awk -F'\t' '$2=="project"{print $4}' | grep -qx "$T/.work/app/node_modules" ||
   { echo "FAIL: project under an explicitly named hidden dir not offered"; fail=1; }
