@@ -27,11 +27,12 @@ Hard rules:
   caches with a descriptive hint (`nvm ls; nvm uninstall <version>`) that is
   not emitted as a record. Do not whitelist commands that remove old versions
   (`gem cleanup`, `brew cleanup`, `vagrant box prune`, `mise prune`, ...).
-- `rm` / `rmc` targets must be strictly inside `$HOME` (`safe_path`, checked
+- `delete` / `empty` targets must be strictly inside `$HOME` (`safe_path`, checked
   when loading the checklist and again before deleting). No `sudo` commands are
   offered.
 - **No personal data** in the script (no usernames, hostnames, project names).
-  Use `$HOME`.
+  Use `$HOME`. The one exception is the repository URL in `-h`, where the
+  details are (README); `-h` lists only the options.
 - English for code, comments and output.
 
 ## Usage
@@ -108,7 +109,7 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
    does not hide them. `l` or right (`tree_view`) shows what a path row
    holds: `du -k -d 2` measured now, largest first, 10 per dir, with bars;
    it reads only, counts hard links in full (so it may show more than the
-   row), and a `cmd` row shows its command. Keys come from
+   row), and a `run` row shows its command. Keys come from
    `readkey`. Escape sequences are read whole (Ctrl/Alt/Shift arrows,
    function keys) and ignored unless they are plain arrows: a fixed two-byte
    read left the final `A` as the select-all key. `read -t` takes whole
@@ -154,33 +155,39 @@ removes right away; an EXIT trap also removes it. Otherwise fd 3 is
 `/dev/null`.
 
 ```text
-KB <TAB> LEVEL <TAB> KIND <TAB> TARGET <TAB> LABEL
-LEVEL: cache | review | project      KB 0 = size unknown
-KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
+SIZE_KB <TAB> LEVEL <TAB> ACTION <TAB> TARGET <TAB> LABEL
+LEVEL:  cache | review | project      SIZE_KB 0 = size unknown
+ACTION: delete (the path) | empty (all it holds, keep it) | run (a command)
 ```
 
+The names are spelled out because `-t` users read them; README ("For
+scripts: `-t`") explains every column and value. `-h` does not list `-t`: it
+is for scripts and tests. The checklist skips an action it does not know (a
+record from an older version that called them `rm`, `rmc`, `cmd`).
+
 - Known caches: `cache_kind` classifies the hint (`cache_emit` uses it).
-  `rm -rf <same path>[ ...]` → `rm`, `find <path> -mindepth 1 -delete` → `rmc`
+  `rm -rf <same path>[ ...]` → `delete`, `find <path> -mindepth 1 -delete` →
+  `empty`
   (not `rm -rf <path>/*`: `*` skips hidden entries, which `remove` deletes and
   the size counts; the label reads `<path> (contents)`), an exact match
-  in its command whitelist → `cmd`; anything else is not emitted. Add new safe,
+  in its command whitelist → `run`; anything else is not emitted. Add new safe,
   non-sudo cache commands to that whitelist.
-- Project scan: `rm`, level `project`. Docker containers and images: `cmd`,
+- Project scan: `delete`, level `project`. Docker containers and images: `run`,
   level `review`: `docker rm <full id>` (the engine resolves a name before an
   ID prefix), `docker rmi --no-prune sha256:<id>` for an untagged image, and
   for a tagged one the report's `docker rmi --no-prune <tags>` behind a check
   that every tag still names the measured image ID. Never `-f`. Tags must
   match `[A-Za-z0-9._/:@ -]`. Dates: `last ran` (`FinishedAt`), `tagged`
   (`Metadata.LastTagTime`, which re-tagging or re-pulling resets), `built`.
-- "Other items" rows: `rm`, level `review`; the loop counts to 15 itself (not
+- "Other items" rows: `delete`, level `review`; the loop counts to 15 itself (not
   `head`), so only rows that were shown are recorded even when SIGPIPE is
   ignored. A child of a cache dir that
   holds data which cannot be regenerated (e.g. JetBrains Local History) must get
-  its own Known caches entry so it is not offered as an "Other items" `rm`.
+  its own Known caches entry so it is not offered as an "Other items" `delete`.
   Every existing known path is skipped there, whatever its size.
-- `rm` / `rmc` records are emitted only if the parent dir resolves inside the
-  physical home dir, and `remove` checks that again from inside the parent
-  right before deleting (for `rmc`, the target must resolve to exactly that
+- `delete` / `empty` records are emitted only if the parent dir resolves
+  inside the physical home dir, and `remove` checks that again from inside the parent
+  right before deleting (for `empty`, the target must resolve to exactly that
   parent's child), so a dir swapped for a symlink is not followed. "Other
   items" of a dir that resolves outside the home dir are not listed, and
   Known caches rows there show no `rm` command. On macOS, names are matched
@@ -200,6 +207,12 @@ KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
   `mapfile`/`readarray`, no `${var,,}`. `+=`, `printf -v`, `sort -V` are OK
   (tested).
 - Shebang is `#!/usr/bin/env bash`.
+- Every external command the script needs is in the check near the top
+  (`Required commands not found`); add a new one there. `stty` is not (the
+  checklist copes without it), nor `docker` and the tools that `run` records
+  call. `tests/test_missing_tools.sh` runs every path with only those
+  commands. The README does not list requirements: a missing command is named
+  at run time.
 - Use `DU`/`DF`/`LS` wrappers (`command du` etc.): the author's interactive
   shell aliases `du`→`dust`, `df`→`duf`, `ls`→colored ls. Aliases do not apply
   to scripts, but keep the wrappers for safety.
@@ -214,7 +227,7 @@ KIND:  rm (delete path) | rmc (delete contents) | cmd (run shell command)
 - Display paths via `short()` (uses `$TILDE` variable; bash 5 may tilde-expand
   a literal `~` in `${var/pat/~}`). "Other items" and project commands use
   `qpath`: `~/` plus the single-quoted rest (`"~/..."` does not expand; `%q`
-  leaves `#`, a zsh glob). Record TARGETs keep full paths. `cmd` records are
+  leaves `#`, a zsh glob). Record TARGETs keep full paths. `run` records are
   run with `bash -c` by the delete checklist. `emit` drops records whose fields
   contain a tab or newline.
 - `shopt -u patsub_replacement` at the top: bash 5.2 otherwise rewrites `&` and
@@ -287,7 +300,7 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
         `src/docs/target` (no project marker) are offered (conda and
         `~/go/pkg` are tool dirs now).
         Land marker gating (docs/candidates.md section 0).
-  - [ ] `cmd` records run in the caller's directory and are not bound to the
+  - [ ] `run` records run in the caller's directory and are not bound to the
         measured path (`npm_config_cache`, `.npmrc`, Yarn Berry project
         cache, NuGet `all`); dedup by command hides the other paths.
   - [x] Printed Docker commands `docker volume prune -a` and
@@ -296,10 +309,12 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
         stopped containers and unused images.
   - [ ] `~/.m2/repository` as a whole can hold locally installed artifacts
         that are not re-downloadable.
-  - [ ] Playwright/Puppeteer `rm` ignores "(if unused)"; they are browser
+  - [ ] Playwright/Puppeteer `delete` ignores "(if unused)"; they are browser
         builds pinned per tool version.
-  - [x] `rmc` deletes hidden entries while the confirmation shows `/*`.
-  - [ ] `-t` emits `rm` records outside `$HOME`.
+  - [x] `empty` (then `rmc`) deletes hidden entries while the confirmation
+        shows `/*`.
+  - [x] `-t` emits `delete` records outside `$HOME` (`emit` drops them;
+        `tests/test_safety_paths.sh`).
 - [ ] Ideas not implemented yet (from a Codex review): `$TMPDIR` /
       `DARWIN_USER_CACHE_DIR` on macOS, Docker buildx builders
       (`docker buildx du`).

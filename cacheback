@@ -1,33 +1,35 @@
 #!/usr/bin/env bash
-# cacheback — Find deletable caches (macOS / Linux / WSL).
-#
-# Prints what it finds, sorted by size, with a suggested cleanup command for each item.
-# Then, in a terminal, it asks "Delete some of these now? [y/N]". On y, pick items in a
-# checklist (nothing is preselected) and confirm again; only those items are deleted.
-# Without a terminal, or with -n, nothing is ever deleted.
-#
-# Checklist keys: up/down or j/k move, space select, a all/none, s sort by size or date (oldest
-# first), l or right shows what an item holds (like dust), y delete selected, q quit
-#
-# Installed tool versions (Node, Python, SDKs, ...) are never offered: which one is still in
-# use cannot be told reliably. Their folders show up with a hint for the tool that manages them.
+# cacheback: https://github.com/oooooooo/cacheback
 #
 # Usage:
 #   cacheback                   known caches (>= 100 MB) + largest dirs
 #   cacheback -m 500            size threshold for the cache list, in MB (default 100)
-#   cacheback -q                quick: skip the "largest directories" scan
+#   cacheback -n                report only: never ask to delete
 #   cacheback -p ~/src          also scan project trees for node_modules, target, .next, .venv, ...
 #                               (-p can be given more than once)
-#   cacheback -n                report only: never ask to delete
-#   cacheback -t                machine-readable list of deletable items (no report, no prompt)
+#   cacheback -q                quick: skip the "largest directories" scan
 #
 # Colors are used when stdout is a terminal; set NO_COLOR=1 to disable them.
-#
-# Works with macOS's bash 3.2 and GNU/Linux bash 4+/5+. Set CB_OS=mac|linux to force a branch.
 
 # bash 5.2 would turn "&" in ${var//pat/$rep} into the match and drop backslashes from $rep,
 # corrupting quoted paths in hints. Older bash lacks the option; ignore the error there.
 shopt -u patsub_replacement 2>/dev/null || true
+
+# RFC 9457 problem details on stderr, then exit.
+problem() { # title line detail
+  local d="cacheback:$2: $3"; d=${d//\\/\\\\}; d=${d//\"/\\\"}; d=${d//[[:cntrl:]]/?}
+  printf '{"type":"about:blank","title":"%s","detail":"%s"}\n' "$1" "$d" >&2
+  exit 2
+}
+# Every macOS and Linux install has these; a minimal container may not. Checked before -h,
+# which needs awk and sed too, so a missing one is named instead of failing halfway.
+miss=""
+# stty is left out: only the checklist uses it, and it copes without (24x80, no saved state).
+for c in awk basename bash cat cut date df du find grep head mktemp rm sed sort stat tail tr \
+  uname xargs; do
+  command -v "$c" >/dev/null 2>&1 || miss="$miss $c"
+done
+[ -z "$miss" ] || problem "Required commands not found" "$LINENO" "missing:$miss; install them with the package manager"
 
 MIN_MB=100
 QUICK=0
@@ -43,7 +45,7 @@ while getopts "m:qp:tnh" o; do
     t) TSV=1; QUICK=1 ;;
     n) NOPROMPT=1 ;;
     h) usage; exit 0 ;;
-    *) usage; exit 1 ;;
+    *) usage >&2; exit 1 ;;
   esac
 done
 
@@ -61,12 +63,6 @@ WSL=0
 # macOS file systems ignore case by default: ~/Library/Caches/google is the known Google dir.
 NOCASE=""; [ "$OS" = mac ] && NOCASE=-i
 
-# RFC 9457 problem details on stderr, then exit.
-problem() { # title line detail
-  local d="cacheback:$2: $3"; d=${d//\\/\\\\}; d=${d//\"/\\\"}; d=${d//[[:cntrl:]]/?}
-  printf '{"type":"about:blank","title":"%s","detail":"%s"}\n' "$1" "$d" >&2
-  exit 2
-}
 # phys DIR: the physical path of DIR. The trailing "." keeps a name ending in a newline from
 # being cut by $(...) into a different dir's name; control characters are refused.
 phys() {
@@ -153,10 +149,8 @@ row() { # kb text [cmd] [note]
 
 # --- Records of deletable items: -t output, and the checklist after the report ---
 # One record per deletable item is written to fd 3:
-#   KB <TAB> LEVEL <TAB> KIND <TAB> TARGET <TAB> LABEL
-#   LEVEL: cache | review | project
-#   KIND:  rm  = delete the path TARGET;  rmc = delete the contents of TARGET;
-#          cmd = run the shell command TARGET (KB 0 = size unknown)
+#   SIZE_KB <TAB> LEVEL <TAB> ACTION <TAB> TARGET <TAB> LABEL   (explained in README.md, "-t")
+#   -t is for scripts and tests, so -h does not list it.
 # Only items with a mechanical cleanup are emitted; "quit the app first" style hints are not.
 # -t: fd 3 is stdout and the report is discarded. Asking to delete: fd 3 is a temp file read
 # back after the report. Otherwise fd 3 is /dev/null and nothing is written anywhere.
@@ -192,31 +186,31 @@ emit() {
   # A tab or newline inside a field would split the record when read back; drop it instead.
   case "$*" in *$'\t'*|*$'\n'*) return 0 ;; esac
   # Paths whose parent resolves outside $HOME are never recorded (-t users get no unsafe rm).
-  case $3 in rm|rmc) case $4 in "$H"/*) inside_home "${4%/*}" || return 0 ;; *) return 0 ;; esac ;; esac
+  case $3 in delete|empty) case $4 in "$H"/*) inside_home "${4%/*}" || return 0 ;; *) return 0 ;; esac ;; esac
   printf '%s\t%s\t%s\t%s\t%s\n' "$@" >&3
 }
 # Commands from the target lists that are safe to run as-is (user-level, no sudo).
 # Not here: commands that remove old versions (gem cleanup, brew cleanup, vagrant box prune),
 # since a version still in use cannot be told apart reliably.
-cache_kind() { # path hint -> rm | rmc | cmd | (empty: not offered for deletion)
+cache_kind() { # path hint -> delete | empty | run | (nothing: not offered for deletion)
   local sp qp; sp=$(short "$1"); qp=$(qpath "$1")
   case $2 in
-    "rm -rf $sp"|"rm -rf $sp "*|"rm -rf $qp"|"rm -rf $qp "*) echo rm ;;
-    "find $sp -mindepth 1 -delete") echo rmc ;;
+    "rm -rf $sp"|"rm -rf $sp "*|"rm -rf $qp"|"rm -rf $qp "*) echo delete ;;
+    "find $sp -mindepth 1 -delete") echo empty ;;
     "npm cache clean --force"|"npm cache npx rm --force"|"yarn cache clean"|"pnpm store prune"|\
     "bun pm cache rm"|\
     "uv cache clean"|"python -m pip cache purge"|"ccache --clear"|"go clean -modcache"|\
     "go clean -cache"|"dotnet nuget locals all --clear"|"composer clear-cache"|\
     "pod cache clean --all"|"trivy clean --all"|"docker buildx prune")
-                                echo cmd ;;
+                                echo run ;;
   esac
 }
 cache_emit() { # kb path desc hint
   local sp; sp=$(short "$2")
   case $(cache_kind "$2" "$4") in
-    rm)  emit "$1" cache rm "$2" "$sp - $3" ;;
-    rmc) emit "$1" cache rmc "$2" "$sp (contents) - $3" ;;
-    cmd) emit "$1" cache cmd "$4" "$sp - $3: $4" ;;
+    delete) emit "$1" cache delete "$2" "$sp - $3" ;;
+    empty)  emit "$1" cache empty "$2" "$sp (contents) - $3" ;;
+    run)    emit "$1" cache run "$4" "$sp - $3: $4" ;;
   esac
 }
 
@@ -370,7 +364,7 @@ while IFS='|' read -r p desc how; do
   cache_emit "$kb" "$p" "$desc" "$how"
   # A pasted rm would delete through a parent that is a link to elsewhere.
   note=""
-  case $(cache_kind "$p" "$how") in rm|rmc) inside_home "${p%/*}" || { how=""; note="resolves outside your home directory"; } ;; esac
+  case $(cache_kind "$p" "$how") in delete|empty) inside_home "${p%/*}" || { how=""; note="resolves outside your home directory"; } ;; esac
   RES+="$kb|$(short "$p")|$desc|$how|$note"$'\n'
   # Children of a listed parent are already included in the parent's size.
   case "$p" in "$L/Caches"/*|"$C"/*|"$H/.vscode-server"/*) ;; *) TOTAL=$((TOTAL + kb)) ;; esac
@@ -399,7 +393,7 @@ for d in "${BREAKDOWN[@]}"; do
     [ "$kb" -ge "$MIN_KB" ] || break
     sp=$(short "$p")
     row "$kb" "$sp" "rm -rf $(qpath "$p")"
-    emit "$kb" review rm "$p" "$sp - not a known cache"
+    emit "$kb" review delete "$p" "$sp - not a known cache"
     # Counted here rather than with head: with SIGPIPE ignored, rows past head would still
     # be recorded and offered for deletion without having been shown.
     shown=$((shown + 1)); [ "$shown" -lt 15 ] || break
@@ -441,7 +435,7 @@ docker_items() {
   if [ -n "$out" ]; then
     echo; hdr "=== Docker containers not running (oldest first; data inside is lost) ==="
     while IFS=$'\t' read -r key kb c rc lb; do
-      row "$kb" "$lb" "$c"; emit "$kb" review cmd "$rc" "${lb/, / - }"
+      row "$kb" "$lb" "$c"; emit "$kb" review run "$rc" "${lb/, / - }"
     done <<< "$out"
   fi
   [ "$complete" -eq 1 ] || return 0
@@ -468,7 +462,7 @@ docker_items() {
   if [ -n "$out" ]; then
     echo; hdr "=== Docker images no container uses (oldest first) ==="
     while IFS=$'\t' read -r key kb c rc lb; do
-      row "$kb" "$lb" "$c"; emit "$kb" review cmd "$rc" "${lb/, / - }"
+      row "$kb" "$lb" "$c"; emit "$kb" review run "$rc" "${lb/, / - }"
     done <<< "$out"
   fi
 }
@@ -741,7 +735,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
       [ "$so" -eq 0 ] || note+="; $(human "$so") more is hard-linked from elsewhere and stays"
       [ "$sl" -eq 0 ] || note+="; $(human "$sl") more is shared with other dirs listed here (freed when they are deleted too)"
       row "$kb" "$t" "rm -rf $(qpath "$p")" "$note"
-      emit "$kb" project rm "$p" "$t - $how"
+      emit "$kb" project delete "$p" "$t - $how"
     done
   }
 fi
@@ -794,16 +788,15 @@ safe_path() {
 }
 # The string check alone misses a parent that is a symlink to outside $HOME (~/.cache ->
 # /elsewhere), including one swapped in after the scan: inside_home checks the physical dir.
-# remove KIND PATH: from inside the resolved parent (and, for rmc, inside the target, which must
-# resolve to the parent's child of that name), so a dir swapped for a symlink after a check is
-# not followed. Exit 4: outside home; 5: an rmc
-# target that is a symlink.
+# remove ACTION PATH: from inside the resolved parent (and, for empty, inside the target, which
+# must resolve to the parent's child of that name), so a dir swapped for a symlink after a check
+# is not followed. Exit 4: outside home; 5: an empty target that is a symlink.
 remove() {
-  local kind=$1 t=$2
+  local action=$1 t=$2
   ( CDPATH='' cd -P -- "${t%/*}" 2>/dev/null || exit 3
     inside_home . || exit 4
     b=${t##*/}
-    if [ "$kind" = rm ]; then rm -rf -- "./$b"; exit; fi
+    if [ "$action" = delete ]; then rm -rf -- "./$b"; exit; fi
     [ -L "./$b" ] && exit 5
     pp=$(phys .) || exit 3
     cd -P -- "./$b" || exit 3
@@ -815,13 +808,13 @@ freekb() { command df -Pk "$H" | tail -1 | awk '{print $4}'; }
 
 # Biggest first, one record per action; paths outside $HOME are never offered.
 R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); R_DT=(); R_IX=(); N=0
-labeldate() { # level kind target label -> the date a row was emitted with; a date in a path or name is not it
+labeldate() { # level action target label -> the date a row was emitted with; a date in a path or name is not it
   local d
   case $1:$2 in
     # "<short target>, modified D - how": the date only right after the path itself.
-    project:rm) d=${4#"$(short "$3")"}; case $d in ", modified "*) d=${d#, modified } ;; *) return ;; esac ;;
+    project:delete) d=${4#"$(short "$3")"}; case $d in ", modified "*) d=${d#, modified } ;; *) return ;; esac ;;
     # Docker names and tags have no " - "; the emitted note follows the last one.
-    review:cmd) case $4 in *" - "*) d=${4##*" - "} ;; *) return ;; esac
+    review:run) case $4 in *" - "*) d=${4##*" - "} ;; *) return ;; esac
       d=${d#last ran }; d=${d#created }; d=${d#tagged }; d=${d#built } ;;
     *) return ;;
   esac
@@ -830,12 +823,13 @@ labeldate() { # level kind target label -> the date a row was emitted with; a da
 }
 while IFS=$'\t' read -r kb lv kd tg lb; do
   [ -n "$kd" ] || continue
-  case $kd in rm|rmc) safe_path "$tg" || continue ;; esac
+  # Only the actions this script writes: a record from elsewhere or an old version is not run.
+  case $kd in delete|empty) safe_path "$tg" || continue ;; run) ;; *) continue ;; esac
   R_KB[N]=$kb; R_LV[N]=$lv; R_KD[N]=$kd; R_TG[N]=$tg; R_LB[N]=$lb; R_SEL[N]=0; R_IX[N]=$N
   R_DT[N]=$(labeldate "$lv" "$kd" "$tg" "$lb")
   N=$((N + 1))
 done <<< "$(sort -t$'\t' -k1,1nr "$REC" | awk -F'\t' 'NF>=5 && !seen[$3 FS $4]++')"
-# cmd records are run with bash -c: keep the file that holds them around no longer than needed.
+# run records are run with bash -c: keep the file that holds them around no longer than needed.
 rm -f "$REC"; REC=""
 [ "$N" -gt 0 ] || { echo "Note: nothing was deleted."; exit 0; }
 
@@ -931,9 +925,9 @@ select_all() {
 }
 action() { # i -> human-readable action
   case ${R_KD[$1]} in
-    rm)  printf 'rm -rf %s' "$(qpath "${R_TG[$1]}")" ;;
-    rmc) printf 'find %s -mindepth 1 -delete' "$(qpath "${R_TG[$1]}")" ;;
-    cmd) printf '%s' "${R_TG[$1]}" ;;
+    delete) printf 'rm -rf %s' "$(qpath "${R_TG[$1]}")" ;;
+    empty)  printf 'find %s -mindepth 1 -delete' "$(qpath "${R_TG[$1]}")" ;;
+    run)    printf '%s' "${R_TG[$1]}" ;;
   esac
 }
 
@@ -985,7 +979,7 @@ tree_view() { # what the current row holds, like dust: dirs two levels down, lar
   set -- $(stty size 2>/dev/null); rows=${1:-0}; cols=${2:-0}
   [ "$rows" -gt 0 ] || rows=24; [ "$cols" -gt 0 ] || cols=80
   out="${ESC}[H${ESC}[J${C_BLD}tree of${C_RST} "
-  if [ "${R_KD[cur]}" = cmd ]; then
+  if [ "${R_KD[cur]}" = run ]; then
     out+="${R_LB[cur]}"$'\n'"  This row runs a command: $t"$'\n'"  It has no tree."$'\n'
   else
     out+="$(short "$t")  ${C_DIM}(sizes now, hard links counted in full, two levels down; any key: back)${C_RST}"$'\n'
@@ -1056,7 +1050,7 @@ for ((i = 0; i < N; i++)); do
   t=${R_TG[i]}
   printf '%s==>%s %s\n' "$C_BLD" "$C_RST" "$(action $i)"
   case ${R_KD[i]} in
-    rm|rmc)
+    delete|empty)
       if ! safe_path "$t"; then echo "    skipped: not a path inside your home directory"; fail=$((fail + 1)); continue; fi
       if [ ! -e "$t" ] && [ ! -L "$t" ]; then echo "    already gone"; continue; fi
       remove "${R_KD[i]}" "$t"
@@ -1065,7 +1059,7 @@ for ((i = 0; i < N; i++)); do
         5) echo "    skipped: now a symlink"; fail=$((fail + 1)); continue ;;
         0) ;; *) false ;;
       esac ;;
-    cmd) bash -c "$t" ;;
+    run) bash -c "$t" ;;
     *) echo "    skipped: unknown action"; fail=$((fail + 1)); continue ;;
   esac
   # shellcheck disable=SC2181  # the status of whichever branch ran above

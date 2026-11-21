@@ -106,9 +106,11 @@ offers_version() { # tsv
   while IFS=$'\t' read -r _ lv kd tg _; do
     [ "$lv" = old ] && { echo "old record: $tg"; return 0; }
     case $kd in
-      rm|rmc) for v in "${V[@]}"; do case $v/ in "$tg"/*) echo "deletes $v via $tg"; return 0 ;; esac; done ;;
-      cmd) case $tg in *uninstall*|*prune*|*cleanup*|*autoremove*|*simctl*|*sdkmanager*|*"snap remove"*)
+      delete|empty) for v in "${V[@]}"; do case $v/ in "$tg"/*) echo "deletes $v via $tg"; return 0 ;; esac; done ;;
+      run) case $tg in *uninstall*|*prune*|*cleanup*|*autoremove*|*simctl*|*sdkmanager*|*"snap remove"*)
              echo "prunes: $tg"; return 0 ;; esac ;;
+      # An action this check does not know could delete anything: count it as offered.
+      *) echo "unknown action $kd: $tg"; return 0 ;;
     esac
   done <<< "$1"
   return 1
@@ -143,6 +145,7 @@ for OSB in linux mac; do
   check eval '! printf "%s\n" "$tsv" | awk -F"\t" "NF!=5" | grep -q .'
   check eval 'printf "%s\n" "$tsv" | awk -F"\t" -v t="$T/.npm/_logs" "\$4==t" | grep -q .'
   check eval '! offers_version "$tsv"'
+  check eval '! printf "%s\n" "$tsv" | cut -f2,3 | grep -vxE "(cache|review|project)	(delete|empty|run)"'
   check all_there
   check eval '[ ! -e "$T/tool-calls" ]'
   cleanup

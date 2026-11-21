@@ -41,6 +41,24 @@ out=$T/out; set -m
 # tests running at the same time.
 sleep 4; kill -INT -- -"$(jobs -p | tail -1)" 2>/dev/null; wait 2>/dev/null; set +m
 grep -q 'Interrupted.*in progress may be partly deleted' "$out" || { echo "FAIL: no message after Ctrl-C while deleting"; tail -3 "$out"; fail=1; }
+rm -f "$T/bin/npm"
+
+# The checklist checks the records it reads back itself: one outside $HOME, or with an action
+# it does not know (an old name), is never listed or run. The scan's docker call writes them
+# into the record file, as anything that writes there before it is read back would.
+O=$(mktemp -d); trap 'rm -rf "$T" "$O"' EXIT; mkdir -p "$T/tmp" "$O/x" "$T/old" "$T/ok"
+printf '#!/bin/sh
+for r in "$TMPDIR"/cacheback.*; do [ -e "$HOME/added" ] && break; : > "$HOME/added"
+' > "$T/bin/docker"
+printf "printf '1\\tcache\\tdelete\\t%%s\\tOUTSIDE\\n1\\tcache\\trm\\t%%s\\tOLDNAME\\n1\\tcache\\tdelete\\t%%s\\tADDED\\n' \"%s\" \"%s\" \"%s\" >> \"\$r\"; done\nexit 1\n" "$O/x" "$T/old" "$T/ok" >> "$T/bin/docker"
+chmod +x "$T/bin/docker"
+out=$(printf 'y\nayy\n' | CB_ASSUME_TTY=1 TMPDIR=$T/tmp env_run "$CB" -q -m 1 2>&1)
+[ -e "$T/added" ] || { echo "FAIL: the docker stub did not add records"; fail=1; }
+[ ! -e "$T/ok" ] || { echo "FAIL: the added record inside HOME was not deleted (the setup did not work)"; fail=1; }
+printf '%s\n' "$out" | grep -Eq 'OUTSIDE|OLDNAME' && { echo "FAIL: a record outside HOME or with an unknown action was listed"; fail=1; }
+printf '%s\n' "$out" | grep -Eq 'not a path inside your home directory|unknown action' && { echo "FAIL: such a record reached the delete step"; fail=1; }
+[ -d "$O/x" ] && [ -d "$T/old" ] || { echo "FAIL: a record outside HOME or with an unknown action deleted its target"; fail=1; }
+rm -f "$T/bin/docker"
 
 [ $fail -eq 0 ] && echo PASS
 exit $fail

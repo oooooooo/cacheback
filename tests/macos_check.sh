@@ -71,7 +71,7 @@ printf '{}' > "$H/src/a/package.json"; printf '{}' > "$H/src/b/package.json"
 head -c 50000000 /dev/urandom > "$H/src/a/node_modules/big"
 if cp -cR "$H/src/a/node_modules" "$H/src/b/node_modules" 2>/dev/null; then
   echo "b/node_modules is an APFS clone of a/node_modules (50 MB, no new blocks)"
-  (cd "$H" && "${NODOCKER[@]}" HOME="$H" PATH="$ND:/usr/bin:/bin" "$CB" -t -m 1 -p "$H/src" 2>&1) | awk -F'\t' '$3=="rm"{print $1 " KB  " $5}'
+  (cd "$H" && "${NODOCKER[@]}" HOME="$H" PATH="$ND:/usr/bin:/bin" "$CB" -t -m 1 -p "$H/src" 2>&1) | awk -F'\t' '$3=="delete"{print $1 " KB  " $5}'
   echo "(Expected: both rows count the full 50 MB; cacheback cannot tell a clone from a copy.)"
   res INFO "APFS clone measured (see section 4)"
 else
@@ -88,8 +88,8 @@ start=$(date +%s); tsv=$("${SYS[@]}" "$CB" -t 2>"$S/t.err"); rc=$?
 res "$([ $rc -eq 0 ] && echo PASS || echo FAIL)" "cacheback -t, /bin/bash and BSD tools: exit $rc, $(( $(date +%s) - start )) s, $(printf '%s\n' "$tsv" | grep -c .) records"
 [ -s "$S/t.err" ] && { echo "-t wrote to stderr:"; cat "$S/t.err"; }
 printf '%s\n' "$tsv" | awk -F'\t' '{n[$2 "/" $3]++} END {for (k in n) print "  " k ": " n[k]}'
-bad=$(printf '%s\n' "$tsv" | awk -F'\t' -v h="$HOME/" '($3=="rm"||$3=="rmc") && index($4, h)!=1')
-if [ -z "$bad" ]; then res PASS "every rm/rmc record is inside \$HOME"; else res FAIL "rm/rmc records outside \$HOME:"; echo "$bad"; fi
+bad=$(printf '%s\n' "$tsv" | awk -F'\t' -v h="$HOME/" '($3=="delete"||$3=="empty") && index($4, h)!=1')
+if [ -z "$bad" ]; then res PASS "every delete/empty record is inside \$HOME"; else res FAIL "delete/empty records outside \$HOME:"; echo "$bad"; fi
 if command -v docker >/dev/null; then
   start=$(date +%s); "$CB" -n -q | sed -n '/=== Docker/,$p'; rc=${PIPESTATUS[0]}
   res "$([ $rc -eq 0 ] && echo PASS || echo FAIL)" "cacheback -n -q with your PATH ($(bash -c 'echo $BASH_VERSION')), Docker rows above: $(( $(date +%s) - start )) s"

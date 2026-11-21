@@ -169,7 +169,7 @@ args=${line#*-> rm -rf }
 got=$(cd "$T" && HOME=$T bash --norc -c "printf '%s\n' $args" 2>&1)
 [ "$got" = "$X/Homebrew" ] || { echo "FAIL: printed command reads as '$got'"; fail=1; }
 tsv=$(cd "$T" && HOME=$T XDG_CACHE_HOME=$X CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -m 1)
-printf '%s\n' "$tsv" | awk -F'\t' -v t="$X/Homebrew" '$3=="rm" && $4==t' | grep -q . || { echo "FAIL: no rm record for the Homebrew cache"; fail=1; }
+printf '%s\n' "$tsv" | awk -F'\t' -v t="$X/Homebrew" '$3=="delete" && $4==t' | grep -q . || { echo "FAIL: no delete record for the Homebrew cache"; fail=1; }
 # A home dir whose name has glob characters is matched literally.
 G="$T/h[1]*"; mk "$G/.gradle/wrapper/dists/gradle-7.0"; mk "$G/src/app/node_modules"
 targets=$(cd "$G" && HOME=$G CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -p "$G" 2>/dev/null | awk -F'\t' '$2=="project"{print $4}')

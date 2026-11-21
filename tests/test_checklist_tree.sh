@@ -13,8 +13,8 @@ unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTU
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
   GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
-E=$'\033'   # sed's \x1b is GNU only
 fail=0
+E=$'\033'   # sed's \x1b is GNU only
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
 f() { mkdir -p "${1%/*}"; head -c "$2" /dev/urandom > "$1"; }
 T=$(mktemp -d) || exit 1; trap 'rm -rf "$T"' EXIT
@@ -24,7 +24,7 @@ N=$T/src/app/node_modules
 f "$T/src/app/package.json" 10
 f "$N/.pnpm/a/big" 2000000; f "$N/.pnpm/b/small" 300000; f "$N/.pnpm/a/deeper/x" 100000
 f "$N/lodash/x" 500000; f "$N/react/index.js" 100000
-f "$T/.npm/_npx/a" 1500000                      # a cmd row: npm cache npx rm --force
+f "$T/.npm/_npx/a" 1500000                      # a run row: npm cache npx rm --force
 keys() { printf 'y\n%bq' "$1" | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm \
   PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1); }
 hs() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if (k>=1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
@@ -106,8 +106,8 @@ CASE="the header says hard links are counted in full"
 out=$(keys 'lx')
 check eval 'tree "$out" | head -1 | grep -q "hard links counted in full"'
 
-CASE="a row that deletes contents (rmc); a target gone since the scan"
-f "$T/.local/share/Trash/files/big/x" 6000000      # the largest: the first row; an rmc row
+CASE="a row that empties a dir (action empty); a target gone since the scan"
+f "$T/.local/share/Trash/files/big/x" 6000000      # the largest: the first row; an empty row
 out=$(keys 'lx')
 check eval 'tree "$out" | head -1 | grep -q "^~/.local/share/Trash "'
 check eval 'rows "$out" | grep -q " files$"'

@@ -13,7 +13,7 @@ unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTU
 # - XDG_CACHE_HOME is used only when it resolves to a dir strictly inside $HOME and outside
 #   ~/Library (except ~/Library/Caches); otherwise ~/.cache is used and the report says so;
 # - a parent dir that is (or becomes, after the scan) a symlink to outside $HOME is not
-#   followed, for rm and rmc; symlinks that stay inside the home dir still work;
+#   followed, for delete and empty; symlinks that stay inside the home dir still work;
 # - "Other items" deletes exactly the dir it measured (trailing blanks, hidden names);
 # - Local History of Android Studio and Corepack's package managers are never "Other items".
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
@@ -122,7 +122,7 @@ for x in PLAIN SLASH LINKIN HOMELINK LIBCACHES; do
 done
 
 CASE="parents that are symlinks to outside"; T=$(nd); O=$(nd)
-# ~/.cache (rm, Other items) and ~/.terraform.d (rmc) point outside, ~/.aws (grandparent of
+# ~/.cache (delete, Other items) and ~/.terraform.d (empty) point outside, ~/.aws (grandparent of
 # ~/.aws/cli/cache) too; ~/.npm/_logs is a leaf link. ~/.gradle/caches is real (positive control).
 mk "$O/tf/plugin-cache/p"; ln -s "$O/tf" "$T/.terraform.d"
 mk "$O/aws/cli/cache"; ln -s "$O/aws" "$T/.aws"
@@ -155,7 +155,7 @@ check [ -s "$O/caches/SomeApp/a" ]
 check [ ! -e "$T/.gradle/caches" ]
 
 CASE="links that are the target itself"; T=$(nd); O=$(nd)
-# The rmc target or an Other items child is itself a link to outside: at most the link goes.
+# The empty target or an Other items child is itself a link to outside: at most the link goes.
 mk "$O/tf/p"; mkdir -p "$T/.terraform.d"; ln -s "$O/tf" "$T/.terraform.d/plugin-cache"
 mk "$O/big"; mkdir -p "$T/.cache"; ln -s "$O/big" "$T/.cache/biglink"; mk "$T/.cache/unknownapp"
 out=$(cd "$T" && all 'y\nayy\n' HOME=$T CB_OS=linux "$CB" -q -m 1)
@@ -189,7 +189,7 @@ rm -f "$W/keys"
 
 # The link points outside, or at the home dir itself (whose contents are not the cache).
 for to in OUTSIDE HOME; do
-  CASE="rmc target swapped for a symlink to $to right before it is entered"; T=$(nd); O=$(nd)
+  CASE="empty target swapped for a symlink to $to right before it is entered"; T=$(nd); O=$(nd)
   mk "$T/.terraform.d/plugin-cache/p"; mk "$O/tf/p"; echo keep > "$T/important.txt"
   dest=$O/tf; [ $to = HOME ] && dest=$T
   # BASH_ENV runs in cacheback's shell: the DEBUG trap swaps the dir just before the cd into it,
@@ -239,7 +239,7 @@ CASE="-t and the report under parents that point outside"; T=$(nd); O=$(nd)
 mk "$O/c/unknownapp"; ln -s "$O/c" "$T/.cache"; mk "$O/npm/_logs"; ln -s "$O/npm" "$T/.npm"
 mk "$O/tf/plugin-cache/p"; ln -s "$O/tf" "$T/.terraform.d"; mk "$T/.gradle/caches"
 tsv=$(cd "$T" && HOME=$T CB_OS=linux PATH=$P "$CB" -t -m 1)
-check eval '[ "$(printf "%s\n" "$tsv" | awk -F"\t" "\$3==\"rm\"||\$3==\"rmc\"" | cut -f4)" = "$T/.gradle/caches" ]'
+check eval '[ "$(printf "%s\n" "$tsv" | awk -F"\t" "\$3==\"delete\"||\$3==\"empty\"" | cut -f4)" = "$T/.gradle/caches" ]'
 out=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=$P "$CB" -q -m 1 2>&1)
 check eval '! printf "%s\n" "$out" | grep -q -- "-> rm -rf ~/.cache/unknownapp"'
 # Known caches there get no command to paste (it would delete outside), but say why.

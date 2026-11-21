@@ -17,9 +17,9 @@ fail=0
 setup() {
   T=$(mktemp -d); O=$(mktemp -d)
   mk() { mkdir -p "$1"; head -c "$2" /dev/zero > "$1/a"; }
-  mk "$T/.npm/_npx" 5000000        # cmd: npm cache npx rm --force (biggest, first in the list)
-  mk "$T/.npm/_logs" 4000000       # rm
-  mk "$T/.cache/unknownapp" 3000000  # Other items: rm
+  mk "$T/.npm/_npx" 5000000        # run: npm cache npx rm --force (biggest, first in the list)
+  mk "$T/.npm/_logs" 4000000       # delete
+  mk "$T/.cache/unknownapp" 3000000  # Other items: delete
   mk "$T/src/app/node_modules" 2000000  # project, inside $HOME
   mk "$O/proj/node_modules" 1000000     # project, outside $HOME: never offered
   mkdir -p "$T/bin"
@@ -51,9 +51,11 @@ out=$(printf 'y\nj yy\n' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_CO
 check gone "$T/.npm/_logs"; check here "$T/.npm/_npx"; check here "$T/.cache/unknownapp"
 check here "$T/src/app/node_modules"; check eval '[ ! -e "$T/npm-called" ]'; cleanup
 
-CASE="cmd record runs"; setup
+CASE="run record runs, and the confirmation and progress line show its command"; setup
 out=$(printf 'y\n yy\n' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 2>&1))
-check eval '[ "$(cat "$T/npm-called" 2>/dev/null)" = "cache npx rm --force" ]'; cleanup
+check eval '[ "$(cat "$T/npm-called" 2>/dev/null)" = "cache npx rm --force" ]'
+check eval 'printf "%s\n" "$out" | grep -qxF "==> npm cache npx rm --force"'
+check eval 'printf "%s\n" "$out" | sed -n "/About to run/,/^Delete /p" | grep -qE "^  +[0-9.]+[KMG]  npm cache npx rm --force$"'; cleanup
 
 CASE="select all, outside HOME untouched"; setup
 out=$(printf 'y\nayy\n' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" -p "$O" 2>&1))

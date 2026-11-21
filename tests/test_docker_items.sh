@@ -148,12 +148,12 @@ CASE="-t"
 r=$(recs)
 check [ "$(printf '%s\n' "$r" | grep -c .)" -eq 9 ]
 check [ "$(printf '%s\n' "$r" | cut -f4 | sort -u | grep -c .)" -eq 9 ]
-check eval 'printf "%s\n" "$r" | grep -qx "3	review	cmd	docker rm $CD	a01000000000 (alpine:3) - last ran 2026-01-02"'
-check eval 'printf "%s\n" "$r" | grep -qx "48828	review	cmd	docker rmi --no-prune sha256:$IDA	<none> - built 2023-07-08"'
-check eval 'printf "%s\n" "$r" | grep -qxF "977	review	cmd	[ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' 6f0000000000:latest | sort -u)\" = sha256:$IDE ] && docker rmi --no-prune 6f0000000000:latest	6f0000000000:latest - tagged 2026-02-02"'
-check eval 'printf "%s\n" "$r" | grep -qx "716800	review	cmd	docker rm $CO	olddb (postgres:15) - last ran 2025-01-05"'
-check eval 'printf "%s\n" "$r" | grep -qx "0	review	cmd	docker rm $CN	neverrun (alpine:3) - created 2026-03-04, never ran"'
-check eval 'printf "%s\n" "$r" | grep -qxF "1074219	review	cmd	[ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' node:18 node:lts-old | sort -u)\" = sha256:$INO ] && docker rmi --no-prune node:18 node:lts-old	node:18 node:lts-old - tagged 2024-05-06"'
+check eval 'printf "%s\n" "$r" | grep -qx "3	review	run	docker rm $CD	a01000000000 (alpine:3) - last ran 2026-01-02"'
+check eval 'printf "%s\n" "$r" | grep -qx "48828	review	run	docker rmi --no-prune sha256:$IDA	<none> - built 2023-07-08"'
+check eval 'printf "%s\n" "$r" | grep -qxF "977	review	run	[ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' 6f0000000000:latest | sort -u)\" = sha256:$IDE ] && docker rmi --no-prune 6f0000000000:latest	6f0000000000:latest - tagged 2026-02-02"'
+check eval 'printf "%s\n" "$r" | grep -qx "716800	review	run	docker rm $CO	olddb (postgres:15) - last ran 2025-01-05"'
+check eval 'printf "%s\n" "$r" | grep -qx "0	review	run	docker rm $CN	neverrun (alpine:3) - created 2026-03-04, never ran"'
+check eval 'printf "%s\n" "$r" | grep -qxF "1074219	review	run	[ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' node:18 node:lts-old | sort -u)\" = sha256:$INO ] && docker rmi --no-prune node:18 node:lts-old	node:18 node:lts-old - tagged 2024-05-06"'
 check eval '! printf "%s\n" "$r" | cut -f4 | grep -Eq -- " (-f|--force)( |$)"'
 check eval '! printf "%s\n" "$r" | cut -f4 | grep -E "docker rmi" | grep -vq -- "--no-prune"'
 check eval '! printf "%s\n" "$r" | awk -F"\t" "NF!=5" | grep -q .'

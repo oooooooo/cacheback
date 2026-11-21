@@ -58,9 +58,9 @@ for os in linux mac; do
   check eval '! printf "%s\n" "$out" | ours | grep -qF "/*"'
 
   reset; fill "$TF"; if [ $os = mac ]; then fill "$LG"; else fill "$TR"; fi
-  CASE="$os -t: rmc records label the dir's contents, not <dir>/*, and size the whole dir"
+  CASE="$os -t: empty records label the dir's contents, not <dir>/*, and size the whole dir"
   tsv=$(run $os -t -m 1)
-  recs=$(printf '%s\n' "$tsv" | awk -F'\t' '$3 == "rmc"')
+  recs=$(printf '%s\n' "$tsv" | awk -F'\t' '$3 == "empty"')
   check eval '[ "$(printf "%s\n" "$recs" | grep -c .)" -eq 2 ]'
   check eval '! printf "%s\n" "$recs" | cut -f5 | grep -qF "/*"'
   check eval 'printf "%s\n" "$recs" | cut -f4,5 | grep -qxF "$TF	~/.terraform.d/plugin-cache (contents) - Terraform plugin cache"'

@@ -48,9 +48,32 @@ printf '%s\n' "$other" | grep -q '~/\.cache/uv ' && { echo "FAIL: other items re
 all=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -m 1 -p "$T/src")
 printf '%s\n' "$out" | grep -Fq "$T" && { echo "FAIL: \$HOME not shown as ~"; fail=1; }
 recs=$(printf '%s\n' "$all" | cut -f2,3)
-printf '%s\n' "$all" | cut -f2-4 | grep -qx "cache	cmd	npm cache npx rm --force" || { echo "FAIL: -t lacks npm cache npx rm --force"; fail=1; }
-for want in "cache	rm" "cache	rmc" "project	rm"; do
+printf '%s\n' "$all" | cut -f2-4 | grep -qx "cache	run	npm cache npx rm --force" || { echo "FAIL: -t lacks npm cache npx rm --force"; fail=1; }
+for want in "cache	delete" "cache	empty" "project	delete"; do
   printf '%s\n' "$recs" | grep -qx "$want" || { echo "FAIL: -t lacks record: $want"; fail=1; }
 done
+# Only the levels and actions the README explains: a test that filters by action cannot pass on none.
+odd=$(printf '%s\n' "$recs" | grep -vxE '(cache|review|project)	(delete|empty|run)')
+[ -z "$odd" ] || { echo "FAIL: -t has levels or actions that the README does not explain: $odd"; fail=1; }
+readme=$(cat "$(dirname "$0")/../README.md")
+for want in '`delete` deletes' '`empty` deletes' '`run` runs' '`cache` is' '`review` means' '`project` is'; do
+  printf '%s\n' "$readme" | grep -qF -- "$want" || { echo "FAIL: README lacks: $want"; fail=1; }
+done
+# -h is for running cacheback: -t output is for scripts and tests, so it is not listed there,
+# and neither are its columns.
+help=$("$CB" -h)
+for want in "cacheback -p ~/src" "cacheback -n" "cacheback -q" "cacheback -m 500"; do
+  printf '%s\n' "$help" | grep -qF -- "$want" || { echo "FAIL: -h lacks: $want"; fail=1; }
+done
+printf '%s\n' "$help" | grep -Eq -- 'cacheback -t|SIZE_KB|LEVEL|ACTION|TARGET|LABEL' && { echo "FAIL: -h lists -t or its columns"; fail=1; }
+# -h is the options, in letter order, and where the details are; README holds the rest.
+opts=$(printf '%s\n' "$help" | grep -oE '^  cacheback( -[a-z])?' | tr '\n' ,)
+[ "$opts" = "  cacheback,  cacheback -m,  cacheback -n,  cacheback -p,  cacheback -q," ] || { echo "FAIL: -h options not in letter order: $opts"; fail=1; }
+printf '%s\n' "$help" | grep -qF "https://github.com/oooooooo/cacheback" || { echo "FAIL: -h lacks the project URL"; fail=1; }
+printf '%s\n' "$help" | grep -Eq -- 'Installed tool versions|Works with|CB_OS|Find deletable caches' && { echo "FAIL: -h repeats the README"; fail=1; }
+# The prompt and the checklist explain themselves on screen (its key line): not repeated in -h.
+printf '%s\n' "$help" | grep -Eq -- 'Checklist keys|Delete some of these now|preselected' && { echo "FAIL: -h repeats what the screen shows"; fail=1; }
+printf '%s\n' "$all" | awk -F'\t' -v t="$T/.cache/unknownapp" '$2=="review" && $3=="delete" && $4==t' | grep -q . ||
+  { echo "FAIL: -t lacks the Other items delete record"; fail=1; }
 [ $fail -eq 0 ] && echo PASS
 exit $fail
