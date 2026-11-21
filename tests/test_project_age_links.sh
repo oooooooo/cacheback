@@ -2,19 +2,24 @@
 # shellcheck disable=SC2088,SC2016,SC2329  # "~/..." is literal output; checks are eval strings.
 # Tests that miss a docker stub must not reach the real engine (select-all would remove images).
 unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
+ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
+# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
+unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
+  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
+  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
 # Project rows (-p) show when the project beside the build output last changed, and the size that
 # deleting frees: files hard-linked from outside (pnpm's store) stay and are named in the note.
 # The checklist sorts by that date (oldest first) or by size with s, keeping the cursor's item.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
-  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY
+  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
 fail=0
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
-f() { mkdir -p "${1%/*}"; head -c "$2" /dev/zero > "$1"; }
+f() { mkdir -p "${1%/*}"; head -c "$2" /dev/urandom > "$1"; }   # zeros may be compressed to 0K
 # Set every entry outside node_modules and .git to the time stamp (touch -t, POSIX).
 stamp() { find "$1" \( -name node_modules -o -name .git \) -prune -o -exec touch -t "$2" {} +; }
 setup() {
-  T=$(mktemp -d)
+  T=$(mktemp -d) || exit 1
   f "$T/store/v3/big" 4000000                       # pnpm's content-addressed store
   f "$T/src/linked/package.json" 10; f "$T/src/linked/node_modules/own" 1500000
   mkdir -p "$T/src/linked/node_modules/.pnpm"; ln "$T/store/v3/big" "$T/src/linked/node_modules/.pnpm/big"
@@ -29,9 +34,9 @@ setup() {
   f "$T/.cache/unknownapp/a" 5000000                # an "Other items" row: no date
 }
 cleanup() { rm -rf "$T"; }
-cb() { (cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" "$@" 2>&1); }
+cb() { (cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" "$@" 2>&1); }
 keys() { printf '%b' "$1" | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm \
-  PATH=/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1); }
+  PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1); }
 n=' +\(then npm/pnpm/yarn install'
 # Sizes as du measures them on this filesystem, printed the way cacheback prints them.
 kb() { du -sk "$1" | cut -f1; }
@@ -50,7 +55,7 @@ check eval '[ "$(printf "%s\n" "$sec" | sed -n "s|^ *[^ ]*  ~/src/\([a-z]*\)/.*|
 cleanup
 
 CASE="-t records"; setup
-tsv=$(cd "$T" && HOME=$T CB_OS=linux PATH=/usr/bin:/bin "$CB" -t -p "$T/src" 2>/dev/null | awk -F'\t' '$2=="project"')
+tsv=$(cd "$T" && HOME=$T CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -p "$T/src" 2>/dev/null | awk -F'\t' '$2=="project"')
 rec() { printf '%s\n' "$tsv" | awk -F'\t' -v t="$T/src/$1/node_modules" '$4==t'; }
 check eval '[ "$(rec linked | cut -f1)" -eq $(($(du -sk "$T/src/linked/node_modules" | cut -f1) - $(du -sk "$T/store/v3/big" | cut -f1))) ]'
 check eval '[ "$(rec inner | cut -f1)" -eq "$(du -sk "$T/src/inner/node_modules" | cut -f1)" ]'
@@ -58,9 +63,9 @@ check eval '[ "$(rec old | cut -f5)" = "~/src/old/node_modules, modified 2024-03
 check eval '[ "$(rec bare | cut -f5)" = "~/src/bare/node_modules - then npm/pnpm/yarn install" ]'
 cleanup
 
-# Rows of the last frame, top to bottom: "> " marks the cursor.
+# Rows of the last frame, top to bottom: "> " marks the cursor; the date column is skipped.
 frame() { local l=${1##*cacheback  }; printf '%s\n' "$l" | sed -n '3,$p' | grep -o '^..\[.\] .*' |
-  sed -E 's/^(..)\[(.)\] +[^ ]+  \[[a-z]+\] +~\/(src\/)?([.a-z0-9-]+).*/\1\2\4/'; }
+  sed -E 's/^(..)\[(.)\] +[^ ]+  \[[a-z]+\] +([0-9]{4}-[0-9]{2}-[0-9]{2} +)?~\/(src\/)?([.a-z0-9-]+).*/\1\2\5/'; }
 CASE="s sorts by date, oldest first, undated last; the cursor stays on its item"; setup
 out=$(keys 'y\njsq')
 check eval '[ "$(frame "$out" | tr "\n" ,)" = "   inner,>  old,   linked,   .cache,   bare," ]'
@@ -115,25 +120,28 @@ f "$T/node_modules/a" 10; f "$T/.config/app/state" 10  # ~ itself is no project:
 out=$(cb -n); sec=${out#*=== Regenerable build outputs in project trees (top 30) ===}; sec=${sec%%===*}
 check eval 'printf "%s\n" "$sec" | grep -q "~/src/old/node_modules, modified 2024-03-03 "'
 check eval 'printf "%s\n" "$sec" | grep -q "~/src/tri/node_modules, modified 2021-01-01 .*; $(hs "$(kb "$T/store/tri")") more is hard-linked from elsewhere and stays)$"'
-out=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=/usr/bin:/bin "$CB" -n -q -m 1 -p "$T" 2>&1)
+out=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$T" 2>&1)
 check eval 'printf "%s\n" "$out" | grep -q "^ *[0-9.]*[KMG]  ~/node_modules  "'
 cleanup
 
 CASE="BSD stat and date (macOS)"; setup
-# Stand-ins that refuse the GNU forms and answer the BSD ones with GNU tools.
-mkdir -p "$T/bsd"
-cat > "$T/bsd/stat" <<'S'
+# On GNU systems, stand-ins refuse the GNU forms and answer the BSD ones with the GNU tools; on
+# macOS the real BSD tools run.
+mkdir -p "$T/bsd"; gs=$(command -v stat); gd=$(command -v date)
+if "$gs" -c %Y / >/dev/null 2>&1; then
+  cat > "$T/bsd/stat" <<S
 #!/bin/sh
-[ "$1" = -f ] || { echo "stat: illegal option -- c" >&2; exit 1; }
-fmt=$(printf '%s' "$2" | sed 's/%m/%Y/; s/%l/%h/'); shift 2; exec /usr/bin/stat -c "$fmt" "$@"
+[ "\$1" = -f ] || { echo "stat: illegal option -- c" >&2; exit 1; }
+fmt=\$(printf '%s' "\$2" | sed 's/%m/%Y/; s/%l/%h/'); shift 2; exec "$gs" -c "\$fmt" "\$@"
 S
-cat > "$T/bsd/date" <<'S'
+  cat > "$T/bsd/date" <<S
 #!/bin/sh
-case $1 in -d) echo "usage: date [-r seconds]" >&2; exit 1 ;; -r) n=$2; shift 2; exec /bin/date -d "@$n" "$@" ;; esac
-exec /bin/date "$@"
+case \$1 in -d) echo "usage: date [-r seconds]" >&2; exit 1 ;; -r) n=\$2; shift 2; exec "$gd" -d "@\$n" "\$@" ;; esac
+exec "$gd" "\$@"
 S
-chmod +x "$T/bsd/stat" "$T/bsd/date"
-out=$(cd "$T" && HOME=$T CB_OS=mac NO_COLOR=1 PATH=$T/bsd:/usr/bin:/bin "$CB" -n -q -m 1 -p "$T/src" 2>&1)
+  chmod +x "$T/bsd/stat" "$T/bsd/date"
+fi
+out=$(cd "$T" && HOME=$T CB_OS=mac NO_COLOR=1 PATH=$T/bsd:$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$T/src" 2>&1)
 check eval 'printf "%s\n" "$out" | grep -q "~/src/old/node_modules, modified 2024-03-03 "'
 check eval 'printf "%s\n" "$out" | grep -q "~/src/linked/node_modules, modified 2025-02-03 .*$(hs "$(kb "$T/store/v3/big")") more is hard-linked"'
 cleanup

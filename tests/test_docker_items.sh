@@ -2,6 +2,11 @@
 # shellcheck disable=SC2088,SC2016,SC2034,SC2329  # "~/..." is literal output; checks read variables inside eval.
 # Tests that miss a docker stub must not reach the real engine (select-all would remove images).
 unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
+ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
+# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
+unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
+  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
+  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
 # Docker: stopped containers and images no container uses are listed one per line, oldest first,
 # with their size and when they last ran (containers) or were pulled (images), and each can be
 # picked in the checklist. Running, paused and restarting containers and images any container
@@ -116,8 +121,8 @@ esac
 D
 chmod +x "$T/bin/docker"
 H=$T/home; mkdir -p "$H"
-run() { (cd "$H" && HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$CB" "$@" 2>&1); }
-recs() { (cd "$H" && HOME=$H CB_OS=linux PATH=$T/bin:/usr/bin:/bin "$CB" -t) | awk -F'\t' '$4 ~ /docker rmi? /'; }
+run() { (cd "$H" && HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" "$@" 2>&1); }
+recs() { (cd "$H" && HOME=$H CB_OS=linux PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -t) | awk -F'\t' '$4 ~ /docker rmi? /'; }
 line() { printf '%s\n' "$1" | grep -n -- "$2" | head -1 | cut -d: -f1; }
 
 CASE="report"
@@ -154,14 +159,14 @@ check eval '! printf "%s\n" "$r" | cut -f4 | grep -E "docker rmi" | grep -vq -- 
 check eval '! printf "%s\n" "$r" | awk -F"\t" "NF!=5" | grep -q .'
 
 CASE="s sorts containers and images by their date, oldest first"
-out=$(printf 'y\nsq' | (cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$CB" -q 2>&1))
-order=$(printf '%s\n' "${out##*cacheback  }" | sed -n 's/^..\[.\] .*\[review\]  \([^ ]*\) .*/\1/p' | tr '\n' ' ')
+out=$(printf 'y\nsq' | (cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q 2>&1))
+order=$(printf '%s\n' "${out##*cacheback  }" | sed -nE 's/^..\[.\] .*\[review\] +([0-9]{4}-[0-9]{2}-[0-9]{2} +)?([^ ]+) .*/\2/p' | tr '\n' ' ')
 check eval '[ "$order" = "oldtag:1 <none> retag node:18 olddb a01000000000 6f0000000000:latest neverrun ghcr.io/x/tool:2.0 " ]'
 
 CASE="pick a container, a tagged image and an untagged one"
 # Checklist (by size): tool:2.0, node:18, olddb, <none>, oldtag:1, 6f0000000000:latest,
 # a01000000000, retag, neverrun.
-out=$(printf 'y\n j  yy\n' | (cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$CB" -q 2>&1))
+out=$(printf 'y\n j  yy\n' | (cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q 2>&1))
 check eval 'grep -qx "docker rmi --no-prune ghcr.io/x/tool:2.0" "$H/docker-calls"'
 check eval 'grep -qx "docker rm $CO" "$H/docker-calls"'
 check eval 'grep -qx "docker rmi --no-prune sha256:$IDA" "$H/docker-calls"'
@@ -180,7 +185,7 @@ check eval 'printf "%s\n" "$out" | grep -Eq "postgres:15, tagged 2025-01-01 +-> 
 CASE="a tag moved to an image in use while the prompt was open"
 cp "$T/images" "$T/images.saved"; cp "$T/containers" "$T/containers.saved"; : > "$H/docker-calls"
 rm -f "$T/keys"; mkfifo "$T/keys"
-( cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$CB" -q < "$T/keys" > "$T/move.out" 2>&1 ) &
+( cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q < "$T/keys" > "$T/move.out" 2>&1 ) &
 exec 5> "$T/keys"; printf 'y\n' >&5
 ready=0; for _ in $(seq 1 300); do grep -q 'Delete some' "$T/move.out" 2>/dev/null && { ready=1; break; }; sleep 0.1; done
 check [ "$ready" -eq 1 ]

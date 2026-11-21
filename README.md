@@ -24,10 +24,14 @@ prompt.
 - **Project build outputs** (optional, `-p`): `node_modules`, `target`,
   `.next`, `.venv`, `__pycache__`, `Pods`, ... under the directories you name.
   Hidden dirs at the top of `~`, `~/Library` and `~/Android` are skipped (tool
-  installs) unless you name them. Each row shows when the project last changed
-  (its newest file outside build outputs and `.git`) and the size deleting
-  frees: files hard-linked from elsewhere (pnpm's store) stay, and the note
-  says how much.
+  installs) unless you name them, however the path is spelled. Each dir is
+  listed once. Each row shows when its project last changed (the newest file
+  in the repository, or the outermost dir with a project file, outside build
+  outputs and `.git`) and the size deleting frees: files hard-linked from
+  elsewhere (pnpm's store) stay, and the note says how much, or how much is
+  shared with other listed dirs. Only hard links are counted: copy-on-write
+  clones (APFS, Btrfs, XFS; pnpm and uv use them by default on macOS) are
+  counted in full.
 - **Largest directories** in `~/Library` (macOS) or `~/.local/share` /
   `~/.config` (Linux), and the largest dot-directories in `~`.
 
@@ -83,10 +87,10 @@ After the report, `cacheback` asks `Delete some of these now? [y/N]`. Answer
 <!-- markdownlint-disable MD013 -->
 ```text
 cacheback  2 selected, 3.9G   (2/48)   sorted by size
-space select   a all/none   s sort by size/date   y delete selected   q quit   up/down j/k move
-  [x]    2.4G  [cache]   ~/.local/share/pnpm - pnpm store / global: pnpm store prune
-> [x]    1.5G  [cache]   ~/Library/Caches/ms-playwright - Playwright browsers
-  [ ]    187M  [review]  ~/Library/Caches/unknownapp - not a known cache
+space select  a all/none  s sort size/date  y delete  q quit  up/down j/k move
+  [x]    2.4G  [cache]               ~/.local/share/pnpm - pnpm store / global: pnpm store prune
+> [x]    1.5G  [cache]               ~/Library/Caches/ms-playwright - Playwright browsers
+  [ ]    780M  [project] 2024-03-03  ~/src/old/node_modules, modified 2024-03-03 - then npm/pnpm/yarn install
 ```
 <!-- markdownlint-enable MD013 -->
 

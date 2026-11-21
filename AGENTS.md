@@ -74,25 +74,41 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
    container template must use `.ID`: with `.Id` the CLI falls back to the
    JSON map, where a container without mounts has no `HostConfig.Mounts` and
    the template fails (Docker 29).
-5. Optional project scan (`-p`). When a root contains `$HOME`, the hidden dirs
-   at its top, `~/Library` and `~/Android` are pruned: they hold tool installs
-   (`~/.gradle`, global `node_modules` per Node version), not projects.
-   Each dir is measured on its own; `sharedkb` subtracts files hard-linked
-   from outside it (one `du` over all of them counted a shared file only in
-   the first). `du -l` sizes bound that, so dirs are measured exactly only
-   until no smaller one can reach the top 30. `lastmod` dates the project by
-   its newest entry outside the build outputs (`ART`) and `.git`; `~` and
-   dirs above it get no date. `stat`/`date` flavors (GNU or BSD) are probed,
-   not taken from `OS`.
+5. Optional project scan (`-p`). Roots are resolved first (`ROOTS`, logical;
+   `RPHYS`, physical), so a missing one is reported, not fed into the NUL
+   pipeline; `find -H` follows a root that is a symlink. The hidden dirs of
+   `~`, `~/Library` and `~/Android` hold tool installs (`~/.gradle`, global
+   `node_modules` per Node version), not projects: they are pruned where the
+   walk enters `$HOME` from above, found by physical path (a check on the
+   logical path let `-p ~/up/home`, with `~/up -> ..`, delete `~/.gradle`; on
+   macOS the pattern keeps the case of `HP` and uses `-ipath`; a leading `//`
+   is dropped; `~` and the dirs above it are walked into even when named like
+   a build output). Each dir is taken once by physical path, not inside
+   another one taken, and spelled under `~` when it is there. Dirs are
+   measured on their own and ranked by what deleting one alone frees
+   (`links`: files with links outside it stay); one awk pass over the rows
+   shown splits those into links to outside every row (a store; they stay)
+   and links only between rows (freed when those are deleted too). Sizes from
+   `du -l` (one `du` per dir where `du` has no `-l`, macOS 11) bound that, so
+   dirs are measured exactly only until no smaller one can reach the top 30.
+   `projdir` picks the project of a build output: the `.git` root, else the
+   outermost dir with a project file, not above the root (also by physical
+   path) and never `~` itself. `lastmod` dates it by its newest regular file
+   outside build outputs, `.git` and `.DS_Store` (folder times change when
+   nested outputs are created or deleted); `~` and dirs above it get no date.
+   `stat`/`date`/`du`/`xargs -r` flavors are probed with `command`, not taken
+   from `OS`. Clones (APFS, Btrfs) cannot be told from copies and count in
+   full.
 6. Largest directories (skipped with `-q`), then notes (Full Disk Access,
    sudo, WSL VHDX).
 7. The delete prompt and checklist. `s` sorts rows by the date they were
-   emitted with (`labeldate`: after `, modified` in project labels, after
-   ` - ` in Docker labels; not a date in a path or name), oldest first and
-   undated last, or by size. Escape sequences are read whole (Ctrl/Alt/Shift arrows,
-   function keys) and ignored unless they are plain arrows: a fixed two-byte
-   read left the final `A` as the select-all key. `read -t` takes whole
-   seconds only on bash 3.2.
+   emitted with (`labeldate`: after `, modified` in project labels, after ` -
+   ` in Docker labels; not a date in a path or name), oldest first and
+   undated last, or by size; dates get their own column so a cut label does
+   not hide them. Keys come from `readkey`. Escape sequences are read whole
+   (Ctrl/Alt/Shift arrows, function keys) and ignored unless they are plain
+   arrows: a fixed two-byte read left the final `A` as the select-all key.
+   `read -t` takes whole seconds only on bash 3.2.
 
 ### Records (`-t` output and the delete checklist)
 

@@ -2,6 +2,11 @@
 # shellcheck disable=SC2088,SC2016,SC2034,SC2329  # "~/..." is literal output; stubs hold literal $; checks read variables and helpers inside eval.
 # Tests that miss a docker stub must not reach the real engine (select-all would remove images).
 unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
+ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
+# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
+unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
+  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
+  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
 # Installed tool versions are never offered: no "Old versions" section, no record that deletes
 # a version dir or one of its parents, no command that prunes versions, and selecting
 # everything in the delete checklist leaves every version in place. Version managers are never
@@ -87,7 +92,7 @@ B
 }
 cleanup() { rm -rf "$T"; }
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
-cb() { (cd "$T" && HOME=$T CB_OS=$OSB NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$CB" "$@" 2>&1); }
+cb() { (cd "$T" && HOME=$T CB_OS=$OSB NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" "$@" 2>&1); }
 all_there() { # every version still holds its payload (a dir's sentinel file, or the file itself)
   local v f; for v in "${V[@]}"; do
     f=$v; [ -d "$v" ] && f=$v/a
@@ -144,7 +149,7 @@ for OSB in linux mac; do
 
   CASE="$OSB select all"; setup "$OSB"
   # y to the prompt, a selects everything offered, y opens the confirmation, y confirms.
-  out=$(printf 'y\nayy\n' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=$OSB NO_COLOR=1 TERM=xterm PATH=$T/bin:/usr/bin:/bin "$CB" -q -m 1 2>&1))
+  out=$(printf 'y\nayy\n' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=$OSB NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 2>&1))
   check eval 'printf "%s\n" "$out" | grep -q "^Done: "'
   check eval '[ ! -e "$T/.npm/_logs" ]'
   check eval '[ ! -e "$T/$HB" ]'

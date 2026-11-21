@@ -2,6 +2,11 @@
 # shellcheck disable=SC2088,SC2016,SC2034,SC2329  # "~/..." is literal output; checks read variables inside eval.
 # Tests that miss a docker stub must not reach the real engine (select-all would remove images).
 unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
+ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
+# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
+unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
+  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
+  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
 # Deleting stays inside the real home dir and never reaches data that cannot be regenerated:
 # - an unusable HOME (unset, empty, relative, missing, /, a link to /, control characters or
 #   "|") stops cacheback with an RFC 9457 error on stderr, in every mode;
@@ -20,7 +25,7 @@ mk() { mkdir -p "$1"; head -c "${2:-1100000}" /dev/zero > "$1/a"; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 nd() { mktemp -d "$W/t.XXXXXX"; }
 mkdir -p "$W/bin"; printf '#!/bin/sh\nexit 1\n' > "$W/bin/docker"; chmod +x "$W/bin/docker"
-P=$W/bin:/usr/bin:/bin
+P=$W/bin:$ND:/usr/bin:/bin
 # all KEYS ENV...: pick everything in the checklist and confirm.
 all() { local keys=$1; shift; printf '%b' "$keys" | env CB_ASSUME_TTY=1 NO_COLOR=1 TERM=xterm PATH=$P "$@" 2>&1; }
 

@@ -2,15 +2,20 @@
 # shellcheck disable=SC2016  # stub scripts are written with literal $ variables.
 # Tests that miss a docker stub must not reach the real engine (select-all would remove images).
 unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
+ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
+# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
+unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
+  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
+  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
 # Moving the cursor in the checklist starts no awk (it used to run once per visible row on every
 # key), selecting starts at most one, and the screen still shows the same sizes and totals.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
 unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
-  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
+T=$(mktemp -d) || exit 1; trap 'rm -rf "$T"' EXIT
 fail=0
 for i in $(seq 1 40); do
-  mkdir -p "$T/src/p$i/node_modules"; head -c $((i * 30000)) /dev/zero > "$T/src/p$i/node_modules/a"
+  mkdir -p "$T/src/p$i/node_modules"; head -c $((i * 30000)) /dev/urandom > "$T/src/p$i/node_modules/a"
 done
 mkdir -p "$T/bin"
 for t in awk stty; do # the real tool's path differs between macOS and Linux
@@ -20,7 +25,7 @@ printf '#!/bin/sh\nexit 1\n' > "$T/bin/docker"; chmod +x "$T/bin/"*
 run() { # keys -> screen output; calls.log lists the awk/stty calls
   : > "$T/calls.log"
   printf 'y\n%bq' "$1" | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm \
-    PATH=$T/bin:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1)
+    PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1)
 }
 n() { grep -c "^$1$" "$T/calls.log"; }
 # Sizes as du measures them on this filesystem, printed the way cacheback prints them.

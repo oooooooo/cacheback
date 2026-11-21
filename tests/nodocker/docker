@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for docker in every test: the real engine must never be reached (select-all
+# would remove its images; this happened twice).
+echo "docker: not available in tests" >&2
+exit 1

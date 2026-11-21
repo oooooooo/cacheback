@@ -6,7 +6,8 @@
 # checklist (nothing is preselected) and confirm again; only those items are deleted.
 # Without a terminal, or with -n, nothing is ever deleted.
 #
-# Checklist keys: up/down or j/k move, space select, a all/none, y delete selected, q quit
+# Checklist keys: up/down or j/k move, space select, a all/none, s sort by size or date (oldest
+# first), y delete selected, q quit
 #
 # Installed tool versions (Node, Python, SDKs, ...) are never offered: which one is still in
 # use cannot be told reliably. Their folders show up with a hint for the tool that manages them.
@@ -500,76 +501,183 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 fi
 
 # ============================================================================
-# GNU stat/date take -c and -d @N; BSD (macOS) take -f and -r N. Probed, not taken from OS:
-# CB_OS=linux on a Mac still has BSD tools.
-if stat -c %Y / >/dev/null 2>&1; then ST=(stat -c); ST_M=%Y; ST_I='%d:%i %h %b'; else ST=(stat -f); ST_M=%m; ST_I='%d:%i %l %b'; fi
-ymd() { if date -d @0 >/dev/null 2>&1; then date -d "@$1" +%Y-%m-%d; else date -r "$1" +%Y-%m-%d; fi; }
+# GNU stat/date take -c and -d @N; BSD (macOS) take -f and -r N. Probed, not taken from OS
+# (CB_OS=linux on a Mac still has BSD tools), and with command: xargs runs the stat on PATH, not
+# a shell function of the same name.
+if command stat -c %Y / >/dev/null 2>&1; then ST=(stat -c); ST_M=%Y; ST_I='%d:%i %h %b'
+else ST=(stat -f); ST_M=%m; ST_I='%d:%i %l %b'; fi
+if command date -d @0 >/dev/null 2>&1; then ymd() { command date -d "@$1" +%Y-%m-%d; }
+else ymd() { command date -r "$1" +%Y-%m-%d; }; fi
+# du -l (count every link) bounds what deleting frees in one run over all dirs; du on macOS 11
+# and older has no -l, and then each dir is measured on its own (also an upper bound).
+if command du -skl /dev/null >/dev/null 2>&1; then XN=(); DUB=(du -skl); else XN=(-n 1); DUB=(du -sk); fi
+# GNU xargs runs the command once even with no input (du would measure the current dir); -r stops
+# that. BSD xargs never does, and older ones lack -r.
+XR=(); command xargs -r true </dev/null >/dev/null 2>&1 && XR=(-r)
 ART=(-name node_modules -o -name target -o -name .next -o -name .turbo -o -name .parcel-cache
   -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache -o -name __pycache__ -o -name .venv
   -o -name .gradle -o -name .dart_tool -o -name Pods)
-sharedkb() { # dir -> KB of files hard-linked from outside it (pnpm's store, uv's cache): deleting keeps them
+links() { # dir -> "device:inode links blocks" of its files that have other links
   # A file is device:inode; inode numbers repeat across the filesystems mounted inside a dir.
-  find "$1" -type f -links +1 -print0 2>/dev/null | xargs -0 "${ST[@]}" "$ST_I" 2>/dev/null |
-    awk '{ n[$1]++; l[$1] = $2; b[$1] = $3 } END { for (i in n) if (n[i] < l[i]) s += b[i]; printf "%d", s / 2 }'
+  find "$1" -type f -links +1 -print0 2>/dev/null | xargs -0 "${ST[@]}" "$ST_I" 2>/dev/null
 }
-lastmod() { # project dir -> YYYY-MM-DD of its newest entry; build outputs and .git (fetches) left out
-  local e
-  # ~ (or a dir above it) is no project: its newest entry is any config file, found after a walk of all ~.
-  case $H/ in "${1%/}"/*) return ;; esac
-  e=$(find "$1" -mindepth 1 -type d \( -name .git -o "${ART[@]}" \) -prune -o -print0 2>/dev/null |
+marker() { # dir: true if it holds a project file
+  local m
+  for m in .git package.json Cargo.toml go.mod pom.xml build.gradle build.gradle.kts settings.gradle \
+      settings.gradle.kts pyproject.toml setup.py setup.cfg requirements.txt Pipfile Podfile \
+      pubspec.yaml Gemfile composer.json mix.exs deno.json; do
+    [ -e "$1/$m" ] && return 0
+  done
+  return 1
+}
+projdir() { # build output -> its project: the repository root (.git), else the topmost dir with a
+  # project file, not above the -p root; a nested output (ios/Pods) belongs to the app around it.
+  local d=${1%/*} top="" r x
+  case $1 in /*/*) ;; *) printf '%s' "${1%/*}"; return ;; esac
+  while [ -n "$d" ]; do
+    [ "$d" = "$H" ] && break   # ~ is no project, even with a dotfiles repository or package.json
+    [ -e "$d/.git" ] && { printf '%s' "$d"; return; }
+    marker "$d" && top=$d
+    # The roots, also by physical path: a dir under ~ is spelled $H/..., a root may be a symlink.
+    x=$d; case $d in "$H"/*) x=$HP${d#"$H"} ;; esac
+    [ "$OS" = mac ] && x=$(printf '%s' "$x" | tr '[:upper:]' '[:lower:]')
+    for r in "${ROOTS[@]}"; do [ "$d" = "${r%/}" ] && break 2; done
+    for r in "${RPHYS[@]}"; do [ "$x" = "${r%/}" ] && break 2; done
+    d=${d%/*}
+  done
+  printf '%s' "${top:-${1%/*}}"
+}
+lastmod() { # project dir -> YYYY-MM-DD of its newest file; build outputs, .git and .DS_Store left
+  # out, and folder times too: creating or deleting a nested build output changes its folder's.
+  local e pd
+  pd=$(phys "$1") || return 0
+  # ~ (or a dir above it) is no project: its newest file is any config file, found after a walk of all ~.
+  case $HP/ in "${pd%/}"/*) return 0 ;; esac
+  e=$(find -H "$1" -mindepth 1 -type d \( -name .git -o "${ART[@]}" \) -prune -o -type f ! -name .DS_Store -print0 2>/dev/null |
       xargs -0 "${ST[@]}" "$ST_M" 2>/dev/null | sort -n | tail -1)
   case $e in ''|*[!0-9]*) ;; *) ymd "$e" ;; esac
+}
+fpat() { printf '%s' "$1" | sed 's/[][\\*?]/\\&/g'; }   # a path as a literal find -path pattern
+pick_dirs() { # "bound<TAB>dir" lines, largest bound first -> "freed<TAB>shared<TAB>dir" per dir taken
+  # The bound (du -l, or du alone) is at least what deleting a dir frees, so dirs are measured
+  # exactly (on their own) only until no smaller one can reach the top 30. Each dir is taken
+  # once by physical path, spelled under ~ when it is there: overlapping or aliased roots.
+  local n=0 kth=0 seen=$'\n' fr="" ub p pp a dup kb sh
+  while IFS=$'\t' read -r ub p; do
+    case $ub in ''|*[!0-9]*) continue ;; esac
+    case $p in /*) ;; *) continue ;; esac   # an empty run of an xargs without -r measured "."
+    [ "$n" -ge 30 ] && [ "$ub" -le "$kth" ] && break
+    pp=$(phys "$p") || continue
+    # Not again, not inside a dir taken (-p ~/src -p ~/src/a/node_modules/x), and not around one:
+    # with APFS (dirs take no blocks) a parent holding only that child comes after it.
+    a=$pp; dup=0
+    while :; do
+      case $seen in *$'\n'"$a"$'\n'*) dup=1; break ;; esac
+      case $a in /*/*) a=${a%/*} ;; *) break ;; esac
+    done
+    case $seen in *$'\n'"$pp"/*) dup=1 ;; esac
+    [ "$dup" -eq 0 ] || continue
+    seen+="$pp"$'\n'
+    case $pp in "$HP"/*) p=$H/${pp#"$HP"/} ;; esac
+    kb=$(sizekb "$p"); case $kb in ''|*[!0-9]*) continue ;; esac
+    # Freed by deleting this dir alone: files with links outside it stay.
+    sh=$(links "$p" | awk '{ c[$1]++; l[$1] = $2; b[$1] = $3 }
+      END { for (k in c) if (c[k] < l[k]) s += b[k]; printf "%d", s / 2 }')
+    [ "${sh:-0}" -le "$kb" ] || sh=$kb
+    printf '%s\t%s\t%s\n' "$((kb - ${sh:-0}))" "${sh:-0}" "$p"
+    n=$((n + 1)); fr+="$((kb - ${sh:-0}))"$'\n'
+    [ "$n" -lt 30 ] || kth=$(printf '%s' "$fr" | sort -nr | sed -n 30p)
+  done
+}
+split_links() { # the rows shown, "freed<TAB>shared<TAB>dir" -> "freed<TAB>outside<TAB>between<TAB>dir"
+  # Of the shared KB, links to outside every row (a store: pnpm, uv) stay; links only between
+  # the rows shown are freed when those are deleted too. Links are listed again for these rows
+  # only (keeping them for every dir measured took 126 MB with pnpm).
+  local rows i=0 j=0 fr sh p out so
+  rows=$(cat)
+  out=$(printf '%s\n' "$rows" | while IFS=$'\t' read -r fr sh p; do
+      [ -n "$p" ] || continue
+      [ "$sh" -eq 0 ] || links "$p" | sed "s/^/$i /"
+      i=$((i + 1))
+    done | sort -k2,2 | awk '
+      # Grouped by file (device:inode), so only one file is held at a time.
+      function flush(   d) { for (d in n) if (n[d] < lk && tot < lk) o[d] += bk; split("", n); tot = 0 }
+      $2 != cur { flush(); cur = $2; lk = $3; bk = $4 }
+      { n[$1]++; tot++ }
+      END { flush(); for (d in o) printf "%s %d\n", d, o[d] / 2 }')
+  printf '%s\n' "$rows" | while IFS=$'\t' read -r fr sh p; do
+    [ -n "$p" ] || continue
+    so=0
+    while read -r d v; do [ "$d" = "$j" ] && so=$v; done <<< "$out"
+    [ "$so" -le "$sh" ] || so=$sh
+    printf '%s\t%s\t%s\t%s\n' "$fr" "$so" "$((sh - so))" "$p"
+    j=$((j + 1))
+  done
 }
 
 if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   echo
   hdr "=== Regenerable build outputs in project trees (top 30) ==="
-  # Hidden dirs at the top of $HOME, ~/Library and ~/Android hold tool installs (Gradle
-  # distributions, global npm packages per Node version, SDKs), not projects. They are pruned
-  # only when the scan would enter them from above, so -p ~/.work still scans ~/.work.
-  # Paths are compared in their logical absolute form (pwd without -P keeps symlinks, so
-  # results stay under $HOME): "~/", "~/." or "." would otherwise slip past -path.
-  hl=$(CDPATH='' cd -- "$H" && pwd)
-  he=$(printf '%s' "$hl" | sed 's/[][\\*?]/\\&/g')   # literal in find -path patterns
+  # Roots in their logical absolute form (pwd without -P keeps symlinks, so results stay under
+  # $HOME) and physical form (RPHYS, lowercase on macOS like HPC: names there ignore case).
+  ROOTS=(); RPHYS=(); HPC=$HP; [ "$OS" = mac ] && HPC=$(printf '%s' "$HP" | tr '[:upper:]' '[:lower:]')
   for root in "${PROJECT_DIRS[@]}"; do
     root=${root/#\~/$H}
     [ -d "$root" ] || { echo "  (not found: $root)"; continue; }
     root=$(CDPATH='' cd -- "$root" && pwd) || continue
-    skip=(-false)
-    r=${root%/}   # "/" -> "", so "$r/"* matches every home
-    case $hl/ in "$r/"*) skip=(-path "$he/.*" -o -path "$he/Library" -o -path "$he/Android") ;; esac
-    find "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( "${ART[@]}" \) -prune -print0 2>/dev/null
+    rp=$(phys "$root") || continue
+    # pwd keeps a leading //, which no pattern under / matches (-p //home/me pruned nothing).
+    while :; do case $root in //*) root=${root#/} ;; *) break ;; esac; done
+    while :; do case $rp in //*) rp=${rp#/} ;; *) break ;; esac; done
+    [ "$OS" = mac ] && rp=$(printf '%s' "$rp" | tr '[:upper:]' '[:lower:]')
+    ROOTS+=("$root"); RPHYS+=("$rp")
+  done
+  i=0
+  while [ "$i" -lt "${#ROOTS[@]}" ]; do
+    root=${ROOTS[i]}; rp=${RPHYS[i]}; i=$((i + 1))
+    # Hidden dirs of ~, ~/Library and ~/Android hold tool installs (Gradle distributions, global
+    # npm packages per Node version, SDKs), not projects. They are pruned where the walk enters
+    # $HOME from above, found by physical path: through ~/up -> .. the walk spells ~ as ~/up/home,
+    # which a check on the logical path missed (-p ~/up/home then deleted ~/.gradle).
+    # On macOS names ignore case: rp and HPC are lowercase for the test, the pattern keeps the
+    # case of HP (lowercase there missed ~/.gradle under /Users/Foo), and -ipath matches any case.
+    skip=(-false); po=-path; [ "$OS" = mac ] && po=-ipath; keep=()
+    case $HPC/ in "${rp%/}"/*)
+      rx=${rp%/}; hr="${root%/}${HP:${#rx}}"; he=$(fpat "$hr")
+      skip=("$po" "$he/.*" -o "$po" "$he/Library" -o "$po" "$he/Android")
+      # ~ and the dirs above it are walked into even when named like a build output (~/../target).
+      a=$hr
+      while :; do keep+=(! "$po" "$(fpat "$a")"); case $a in "${root%/}"/*) a=${a%/*} ;; *) break ;; esac; done ;;
+    esac
+    # -H: a root that is a symlink (~/src -> ~/ghq/src) is followed; links below it are not.
+    find -H "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( "${ART[@]}" \) "${keep[@]}" -prune -print0 2>/dev/null
   done | while IFS= read -r -d '' p; do
     # du output is line-based: a newline in a path would be read as a different, real path.
     case $p in *$'\n'*) ;; *) printf '%s\0' "$p" ;; esac
-  done | xargs -0 du -skl 2>/dev/null | sort -nr | {
-    # du -l counts every link, so its size bounds what deleting a dir frees: dirs are measured
-    # exactly (on their own, minus files hard-linked from outside) only until no smaller one can
-    # reach the top 30. One du without -l over all of them counted a shared file only in the first.
-    res=""; n=0; kth=0
-    while IFS=$'\t' read -r ub p; do
-      case $ub in ''|*[!0-9]*) continue ;; esac
-      [ "$n" -ge 30 ] && [ "$ub" -le "$kth" ] && break
-      kb=$(sizekb "$p"); case $kb in ''|*[!0-9]*) continue ;; esac
-      sh=$(sharedkb "$p"); [ "$sh" -le "$kb" ] || sh=$kb
-      res+="$((kb - sh))"$'\t'"$sh"$'\t'"$p"$'\n'; n=$((n + 1))
-      [ "$n" -lt 30 ] || kth=$(printf '%s' "$res" | sort -nr | sed -n 30p | cut -f1)
+  done | xargs -0 "${XR[@]}" "${XN[@]}" "${DUB[@]}" 2>/dev/null | sort -nr | pick_dirs |
+    sort -nr | head -30 | split_links | sort -nr | head -30 | {
+    LM_D=(); LM_V=()
+    while IFS=$'\t' read -r kb so sl p; do
+      [ -d "$p" ] || continue
+      case $(basename "$p") in
+        node_modules) how="then npm/pnpm/yarn install" ;;
+        target)       how="or cargo clean / mvn clean" ;;
+        .venv)        how="then uv sync / python -m venv" ;;
+        Pods)         how="then pod install" ;;
+        *)            how="regenerated on next build" ;;
+      esac
+      # Rows of one project share its date: walk it once.
+      pd=$(projdir "$p"); d=""; k=0
+      while [ "$k" -lt "${#LM_D[@]}" ]; do [ "${LM_D[k]}" = "$pd" ] && { d=${LM_V[k]}; break; }; k=$((k + 1)); done
+      [ "$k" -lt "${#LM_D[@]}" ] || { d=$(lastmod "$pd"); LM_D+=("$pd"); LM_V+=("$d"); }
+      t=$(short "$p"); [ -z "$d" ] || t+=", modified $d"
+      note=$how
+      [ "$so" -eq 0 ] || note+="; $(human "$so") more is hard-linked from elsewhere and stays"
+      [ "$sl" -eq 0 ] || note+="; $(human "$sl") more is shared with other dirs listed here (freed when they are deleted too)"
+      row "$kb" "$t" "rm -rf $(qpath "$p")" "$note"
+      emit "$kb" project rm "$p" "$t - $how"
     done
-    printf '%s' "$res"
-  } | sort -nr | head -30 | while IFS=$'\t' read -r kb sh p; do
-    [ -d "$p" ] || continue
-    case $(basename "$p") in
-      node_modules) how="then npm/pnpm/yarn install" ;;
-      target)       how="or cargo clean / mvn clean" ;;
-      .venv)        how="then uv sync / python -m venv" ;;
-      Pods)         how="then pod install" ;;
-      *)            how="regenerated on next build" ;;
-    esac
-    t=$(short "$p"); d=$(lastmod "${p%/*}"); [ -z "$d" ] || t+=", modified $d"
-    note=$how; [ "$sh" -eq 0 ] || note+="; $(human "$sh") more is hard-linked from elsewhere and stays"
-    row "$kb" "$t" "rm -rf $(qpath "$p")" "$note"
-    emit "$kb" project rm "$p" "$t - $how"
-  done
+  }
 fi
 
 # ============================================================================
@@ -641,18 +749,24 @@ freekb() { command df -Pk "$H" | tail -1 | awk '{print $4}'; }
 
 # Biggest first, one record per action; paths outside $HOME are never offered.
 R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); R_DT=(); R_IX=(); N=0
-labeldate() { # level kind label -> the date a row was emitted with; a date in a path or name is not it
-  local m d
-  case $1:$2 in project:rm) m=", modified " ;; review:cmd) m=" - " ;; *) return ;; esac
-  case $3 in *"$m"*) ;; *) return ;; esac
-  d=${3##*"$m"}; d=${d#last ran }; d=${d#created }; d=${d#tagged }; d=${d#built }; d=${d:0:10}
+labeldate() { # level kind target label -> the date a row was emitted with; a date in a path or name is not it
+  local d
+  case $1:$2 in
+    # "<short target>, modified D - how": the date only right after the path itself.
+    project:rm) d=${4#"$(short "$3")"}; case $d in ", modified "*) d=${d#, modified } ;; *) return ;; esac ;;
+    # Docker names and tags have no " - "; the emitted note follows the last one.
+    review:cmd) case $4 in *" - "*) d=${4##*" - "} ;; *) return ;; esac
+      d=${d#last ran }; d=${d#created }; d=${d#tagged }; d=${d#built } ;;
+    *) return ;;
+  esac
+  d=${d:0:10}
   case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) printf '%s' "$d" ;; esac
 }
 while IFS=$'\t' read -r kb lv kd tg lb; do
   [ -n "$kd" ] || continue
   case $kd in rm|rmc) safe_path "$tg" || continue ;; esac
   R_KB[N]=$kb; R_LV[N]=$lv; R_KD[N]=$kd; R_TG[N]=$tg; R_LB[N]=$lb; R_SEL[N]=0; R_IX[N]=$N
-  R_DT[N]=$(labeldate "$lv" "$kd" "$lb")
+  R_DT[N]=$(labeldate "$lv" "$kd" "$tg" "$lb")
   N=$((N + 1))
 done <<< "$(sort -t$'\t' -k1,1nr "$REC" | awk -F'\t' 'NF>=5 && !seen[$3 FS $4]++')"
 # cmd records are run with bash -c: keep the file that holds them around no longer than needed.
@@ -686,7 +800,8 @@ size_col() { # kb -> 7-wide size, colored by magnitude; "-" when unknown
 # The screen is redrawn on every key: format sizes once here, as each human call starts awk.
 R_SZ=(); for ((i = 0; i < N; i++)); do R_SZ[i]=$(size_col "${R_KB[i]}"); done
 SELH=$(human 0)
-SORT=size
+SORT=size; HASDT=0
+for ((i = 0; i < N; i++)); do [ -n "${R_DT[i]}" ] && { HASDT=1; break; }; done
 
 resort() { # rows by $SORT: date (oldest first, undated last by size) or size (as loaded); the cursor keeps its item
   local i j k at=${R_IX[cur]} order
@@ -714,16 +829,21 @@ draw() {
   [ $cur -lt $top ] && top=$cur
   [ $cur -ge $((top + h)) ] && top=$((cur - h + 1))
   end=$((top + h)); [ $end -gt $N ] && end=$N
-  w=$((cols - 26)); [ $w -lt 10 ] && w=10
+  # A date column when any row has one: the label is cut to the width, and dated labels are long.
+  w=$((cols - 26)); [ "$HASDT" -eq 1 ] && w=$((w - 12)); [ $w -lt 10 ] && w=10
   out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $SELH   ($((cur + 1))/$N)   sorted by $SORT${ESC}[K"$'\n'
-  out+="${C_DIM}space select   a all/none   s sort by size/date   y delete selected   q quit   up/down j/k move${C_RST}${ESC}[K"$'\n'
+  out+="${C_DIM}space select  a all/none  s sort size/date  y delete  q quit  up/down j/k move${C_RST}${ESC}[K"$'\n'
   for ((i = top; i < end; i++)); do
     if [ "${R_SEL[i]}" -eq 1 ]; then mark="${C_GRN}[x]${C_RST}"; else mark="[ ]"; fi
     case ${R_LV[i]} in review) tc=$C_YEL ;; *) tc=$C_CYN ;; esac
     printf -v tag '%-9s' "[${R_LV[i]}]"
-    lb=${R_LB[i]}; [ ${#lb} -gt $w ] && lb="${lb:0:$((w - 3))}..."
+    lb=${R_LB[i]}
+    # The date column shows it: the label need not (a cut label kept the path).
+    [ -z "${R_DT[i]}" ] || lb=${lb/", modified ${R_DT[i]}"/}
+    [ ${#lb} -gt $w ] && lb="${lb:0:$((w - 3))}..."
     if [ $i -eq $cur ]; then out+="${C_BLD}>${C_RST} "; else out+="  "; fi
     out+="$mark ${R_SZ[i]}  ${tc}${tag}${C_RST} "
+    [ "$HASDT" -eq 0 ] || out+="${R_DT[i]:-          }  "
     if [ $i -eq $cur ]; then out+="${C_REV}${lb}${C_RST}"; else out+="$lb"; fi
     out+="${ESC}[K"$'\n'
   done
@@ -766,33 +886,39 @@ confirm() {
   enter_ui; return 1
 }
 
+readkey() { # one key from the terminal -> KEY: the character, or up/down/right/left for the
+  # arrows, other for any other escape sequence; fails at end of input.
+  local c k2 alt
+  IFS= read -rsn1 KEY || return 1
+  [ "$KEY" = "$ESC" ] || return 0
+  # Read the whole sequence: Ctrl/Shift+arrows send ESC [ 1 ; 5 A, and a fixed two-byte read
+  # left "A" behind as the select-all key. Parameter bytes are digits and ; : < = > ?.
+  # Some terminals send Alt+Up as ESC ESC [ A (read whole, then ignored like Ctrl+Up); the
+  # Linux console sends F1 as ESC [ [ A.
+  c=$ESC; k2=""; alt=-1
+  while [ "$c" = "$ESC" ]; do alt=$((alt + 1)); IFS= read -rsn1 -t 1 c || c=""; done
+  if [ "$c" = "[" ] || [ "$c" = O ]; then
+    k2=$c
+    while IFS= read -rsn1 -t 1 c; do
+      k2+=$c
+      [ "$k2" = "[[" ] && continue
+      case $c in [0-9\;:\<=\>?]) ;; *) break ;; esac
+    done
+  fi
+  [ "$alt" -eq 0 ] || k2=""
+  case $k2 in
+    '[A'|'OA') KEY=up ;; '[B'|'OB') KEY=down ;; '[C'|'OC') KEY=right ;; '[D'|'OD') KEY=left ;;
+    *) KEY=other ;;
+  esac
+}
+
 enter_ui
 while :; do
   draw
-  IFS= read -rsn1 k || { leave_ui; STAGE=finished; echo "Nothing was deleted."; exit 0; }
-  case $k in
-    "$ESC")
-      # Read the whole sequence: Ctrl/Shift+arrows send ESC [ 1 ; 5 A, and a fixed two-byte read
-      # left "A" behind as the select-all key. Parameter bytes are digits and ; : < = > ?.
-      # Some terminals send Alt+Up as ESC ESC [ A (read whole, then ignored like Ctrl+Up); the
-      # Linux console sends F1 as ESC [ [ A.
-      c=$ESC; k2=""; alt=-1
-      while [ "$c" = "$ESC" ]; do alt=$((alt + 1)); IFS= read -rsn1 -t 1 c || c=""; done
-      if [ "$c" = "[" ] || [ "$c" = O ]; then
-        k2=$c
-        while IFS= read -rsn1 -t 1 c; do
-          k2+=$c
-          [ "$k2" = "[[" ] && continue
-          case $c in [0-9\;:\<=\>?]) ;; *) break ;; esac
-        done
-      fi
-      [ "$alt" -eq 0 ] || k2=""
-      case $k2 in
-        '[A'|'OA') [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
-        '[B'|'OB') [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
-      esac ;;
-    k) [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
-    j) [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
+  readkey || { leave_ui; STAGE=finished; echo "Nothing was deleted."; exit 0; }
+  case $KEY in
+    up|k) [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
+    down|j) [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
     ' ') toggle; [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
     a|A) select_all ;;
     s|S) if [ "$SORT" = size ]; then SORT="date"; else SORT="size"; fi; resort ;;

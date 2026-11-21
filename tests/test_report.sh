@@ -2,6 +2,11 @@
 # shellcheck disable=SC2088  # "~/..." is the literal text cacheback prints, not a path to expand.
 # Tests that miss a docker stub must not reach the real engine (select-all would remove images).
 unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
+ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
+# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
+unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
+  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
+  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
 # Report: one line per known cache with its cleanup (rm included), and an rm hint for each
 # unlisted ~/.cache child; -t records unchanged.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
@@ -13,7 +18,7 @@ mkdir -p "$T/src/app/node_modules"
 head -c 10000 /dev/zero > "$T/src/app/node_modules/x"
 fail=0
 check() { printf '%s\n' "$out" | grep -Eq -- "$1" || { echo "FAIL: $2"; fail=1; }; }
-out=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux NO_COLOR=1 PATH=/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1)
+out=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1)
 check '~/\.npm/_cacache +-> npm cache clean --force$' "tool command not inline"
 check '~/\.npm/_npx +-> npm cache npx rm --force$' "npx cache hint is not npm cache npx rm"
 check '~/\.npm/_logs +-> rm -rf ~/\.npm/_logs$' "rm command not inline"
@@ -40,7 +45,7 @@ while IFS= read -r want; do
 done <<< "$names"
 [ -e "$T/PWNED" ] && { echo "FAIL: command substitution ran"; fail=1; }
 printf '%s\n' "$other" | grep -q '~/\.cache/uv ' && { echo "FAIL: other items repeat a known cache"; fail=1; }
-all=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux PATH=/usr/bin:/bin "$CB" -t -m 1 -p "$T/src")
+all=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -m 1 -p "$T/src")
 printf '%s\n' "$out" | grep -Fq "$T" && { echo "FAIL: \$HOME not shown as ~"; fail=1; }
 recs=$(printf '%s\n' "$all" | cut -f2,3)
 printf '%s\n' "$all" | cut -f2-4 | grep -qx "cache	cmd	npm cache npx rm --force" || { echo "FAIL: -t lacks npm cache npx rm --force"; fail=1; }
