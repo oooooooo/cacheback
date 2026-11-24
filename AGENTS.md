@@ -239,7 +239,17 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
 - `shopt -u patsub_replacement` at the top: bash 5.2 otherwise rewrites `&` and
   `\` in the replacement of `${var//pat/rep}`.
 - BSD vs GNU: stick to `du -sk`, `df -Pk`, `find -print0 | xargs -0`,
-  `paste -sd' ' -`.
+  `paste -sd' ' -`. Read `df` through `dfk`: a filesystem name with spaces
+  (autofs's `map auto_home`, an SMB share) shifts the columns, so they are
+  found from the capacity column.
+- Paths may hold bytes that are not UTF-8 (SMB, exFAT, a variable's value).
+  In a UTF-8 locale the Mac's `tr` stops at such a byte, its `sed` fails and
+  its `find -ipath` matches no such pattern, which offered tool dirs and the
+  hidden dirs of `~`. Run `tr`, `sed`, `grep -i` and `find` patterns on paths
+  with `LC_ALL=C` (`lower`, `fpat`), and the `sort`s whose lines carry paths
+  that are later deleted; case folding is then ASCII only. Not the
+  whole script: the checklist cuts labels by characters.
+  `tests/test_odd_names.sh` covers both.
 - Avoid double counting in the cache total: children of `~/Library/Caches`,
   `~/.cache` and `~/.vscode-server` are excluded from `TOTAL` (see the `case`
   in the cache loop). Add new parent dirs there if you list both a parent and

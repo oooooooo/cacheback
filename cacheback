@@ -347,7 +347,14 @@ fi
 MIN_KB=$((MIN_MB * 1024))
 LABEL=$OS; [ $WSL -eq 1 ] && LABEL="linux (WSL)"
 echo "OS: $LABEL"
-DF -Pk "$H" | tail -1 | awk '{printf "Disk: %.1fG used / %.1fG free (%s used)\n", $3/1048576, $4/1048576, $5}'
+dfk() { # -> "used free capacity" in KB of the filesystem holding ~, or nothing. Found from the
+  # capacity column: a filesystem name with spaces (autofs's "map auto_home", an SMB share)
+  # shifts the columns before it.
+  DF -Pk "$H" 2>/dev/null | tail -1 | awk '{ for (i = 5; i <= NF; i++)
+    if ($i ~ /^[0-9]+%$/ && $(i-1) ~ /^-?[0-9]+$/ && $(i-2) ~ /^[0-9]+$/ && $(i-3) ~ /^[0-9]+$/) { print $(i-2), $(i-1), $i; exit } }'
+}
+read -r du_used du_free du_cap <<< "$(dfk)"
+[ -z "$du_cap" ] || awk -v u="$du_used" -v f="$du_free" -v c="$du_cap" 'BEGIN { printf "Disk: %.1fG used / %.1fG free (%s used)\n", u/1048576, f/1048576, c }'
 
 # ============================================================================
 echo
@@ -369,7 +376,7 @@ while IFS='|' read -r p desc how; do
   # Children of a listed parent are already included in the parent's size.
   case "$p" in "$L/Caches"/*|"$C"/*|"$H/.vscode-server"/*) ;; *) TOTAL=$((TOTAL + kb)) ;; esac
 done <<< "$TARGETS"
-printf "%s" "$RES" | sort -t'|' -k1,1nr | while IFS='|' read -r kb p desc how note; do
+printf "%s" "$RES" | LC_ALL=C sort -t'|' -k1,1nr | while IFS='|' read -r kb p desc how note; do
   row "$kb" "$p" "$how" "$note"
 done
 echo "  ${C_BLD}Total (approx.):${C_RST} $(hsize $TOTAL 0)"
@@ -387,9 +394,9 @@ for d in "${BREAKDOWN[@]}"; do
   for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
     { [ -e "$p" ] || [ -L "$p" ]; } || continue
     case $p in *$'\t'*|*$'\n'*) continue ;; esac
-    printf '%s\n' "$LISTED" | grep -Fxq $NOCASE -- "$(short "$p")" && continue
+    printf '%s\n' "$LISTED" | LC_ALL=C grep -Fxq $NOCASE -- "$(short "$p")" && continue
     kb=$(sizekb "$p"); printf '%s\t%s\n' "${kb:-0}" "$p"
-  done | sort -t$'\t' -k1,1nr | while IFS=$'\t' read -r kb p; do
+  done | LC_ALL=C sort -t$'\t' -k1,1nr | while IFS=$'\t' read -r kb p; do
     [ "$kb" -ge "$MIN_KB" ] || break
     sp=$(short "$p")
     row "$kb" "$sp" "rm -rf $(qpath "$p")"
@@ -550,7 +557,7 @@ toolpaths() { # -> TOOLP: the tool dirs by physical path, also where a symlink (
     [ -n "$x" ] || continue
     list+="$x/pkg"$'\n'; if y=$(phys "$x/pkg"); then list+="$y"$'\n'; fi
   done
-  [ "$OS" = mac ] && list=$(printf '%s' "$list" | tr '[:upper:]' '[:lower:]')
+  [ "$OS" = mac ] && list=$(lower "$list")
   TOOLP=()
   while IFS= read -r x; do
     x=${x%/}; [ -n "$x" ] || continue
@@ -558,9 +565,12 @@ toolpaths() { # -> TOOLP: the tool dirs by physical path, also where a symlink (
     TOOLP+=("$x")
   done <<< "$list"
 }
+# Lowercase for names that ignore case (macOS). Byte by byte, ASCII only: in a UTF-8 locale the
+# Mac's tr stops at a byte that is not UTF-8 (an SMB or exFAT name, a variable's value).
+lower() { printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
 intool() { # physical path: true if it is a tool dir of ~ or inside one (TOOLP: their paths)
   local t x=$1
-  [ "$OS" = mac ] && x=$(printf '%s' "$x" | tr '[:upper:]' '[:lower:]')
+  [ "$OS" = mac ] && x=$(lower "$x")
   for t in "${TOOLP[@]}"; do case $x/ in "$t"/*) return 0 ;; esac; done
   return 1
 }
@@ -587,7 +597,7 @@ projdir() { # build output -> its project: the repository root (.git), else the 
     marker "$d" && top=$d
     # The roots, also by physical path: a dir under ~ is spelled $H/..., a root may be a symlink.
     x=$d; case $d in "$H"/*) x=$HP${d#"$H"} ;; esac
-    [ "$OS" = mac ] && x=$(printf '%s' "$x" | tr '[:upper:]' '[:lower:]')
+    [ "$OS" = mac ] && x=$(lower "$x")
     for r in "${ROOTS[@]}"; do [ "$d" = "${r%/}" ] && break 2; done
     for r in "${RPHYS[@]}"; do [ "$x" = "${r%/}" ] && break 2; done
     d=${d%/*}
@@ -604,7 +614,7 @@ lastmod() { # project dir -> YYYY-MM-DD of its newest file; build outputs, .git 
       xargs -0 "${ST[@]}" "$ST_M" 2>/dev/null | sort -n | tail -1)
   case $e in ''|*[!0-9]*) ;; *) ymd "$e" ;; esac
 }
-fpat() { printf '%s' "$1" | sed 's/[][\\*?]/\\&/g'; }   # a path as a literal find -path pattern
+fpat() { printf '%s' "$1" | LC_ALL=C sed 's/[][\\*?]/\\&/g'; }   # a path as a literal find -path pattern
 pick_dirs() { # "bound<TAB>dir" lines, largest bound first -> "freed<TAB>shared<TAB>dir" per dir taken
   # The bound (du -l, or du alone) is at least what deleting a dir frees, so dirs are measured
   # exactly (on their own) only until no smaller one can reach the top 30. Each dir is taken
@@ -679,7 +689,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   hdr "=== Regenerable build outputs in project trees (top 30) ==="
   # Roots in their logical absolute form (pwd without -P keeps symlinks, so results stay under
   # $HOME) and physical form (RPHYS, lowercase on macOS like HPC: names there ignore case).
-  ROOTS=(); RPHYS=(); HPC=$HP; [ "$OS" = mac ] && HPC=$(printf '%s' "$HP" | tr '[:upper:]' '[:lower:]')
+  ROOTS=(); RPHYS=(); HPC=$HP; [ "$OS" = mac ] && HPC=$(lower "$HP")
   toolpaths
   for root in "${PROJECT_DIRS[@]}"; do
     root=${root/#\~/$H}
@@ -689,7 +699,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
     # pwd keeps a leading //, which no pattern under / matches (-p //home/me pruned nothing).
     while :; do case $root in //*) root=${root#/} ;; *) break ;; esac; done
     while :; do case $rp in //*) rp=${rp#/} ;; *) break ;; esac; done
-    [ "$OS" = mac ] && rp=$(printf '%s' "$rp" | tr '[:upper:]' '[:lower:]')
+    [ "$OS" = mac ] && rp=$(lower "$rp")
     intool "$rp" && { echo "  (skipped: $(short "$root") is a tool dir: installed tools are not offered)"; continue; }
     ROOTS+=("$root"); RPHYS+=("$rp")
   done
@@ -711,12 +721,13 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
       while :; do keep+=(! "$po" "$(fpat "$a")"); case $a in "${root%/}"/*) a=${a%/*} ;; *) break ;; esac; done ;;
     esac
     # -H: a root that is a symlink (~/src -> ~/ghq/src) is followed; links below it are not.
-    find -H "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( "${ART[@]}" \) "${keep[@]}" -prune -print0 2>/dev/null
+    # LC_ALL=C: the Mac's -ipath matches no pattern holding a byte that is not UTF-8.
+    LC_ALL=C find -H "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( "${ART[@]}" \) "${keep[@]}" -prune -print0 2>/dev/null
   done | while IFS= read -r -d '' p; do
     # du output is line-based: a newline in a path would be read as a different, real path.
     case $p in *$'\n'*) ;; *) printf '%s\0' "$p" ;; esac
-  done | xargs -0 "${XR[@]}" "${XN[@]}" "${DUB[@]}" 2>/dev/null | sort -nr | pick_dirs |
-    sort -nr | head -30 | split_links | sort -nr | head -30 | {
+  done | xargs -0 "${XR[@]}" "${XN[@]}" "${DUB[@]}" 2>/dev/null | LC_ALL=C sort -nr | pick_dirs |
+    LC_ALL=C sort -nr | head -30 | split_links | LC_ALL=C sort -nr | head -30 | {
     LM_D=(); LM_V=()
     while IFS=$'\t' read -r kb so sl p; do
       [ -d "$p" ] || continue
@@ -751,10 +762,10 @@ if [ "$QUICK" -eq 0 ]; then
     find "$L" -mindepth 2 -maxdepth 2 -type d -print0 2>/dev/null | xargs -0 du -sk 2>/dev/null
   else
     DU -sk "$H"/.local/share/* "$H"/.config/* 2>/dev/null
-  fi | sort -nr | head -20 | while read -r kb p; do printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"; done
+  fi | LC_ALL=C sort -nr | head -20 | while read -r kb p; do printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"; done
   echo
   hdr "=== Largest dot-directories in ~ (top 20) ==="
-  DU -sk "$H"/.[!.]* 2>/dev/null | sort -nr | head -20 | while read -r kb p; do
+  DU -sk "$H"/.[!.]* 2>/dev/null | LC_ALL=C sort -nr | head -20 | while read -r kb p; do
     printf "%s  %s\n" "$(hsize "$kb")" "$(short "$p")"
   done
 fi
@@ -805,7 +816,7 @@ remove() {
     [ "$(phys .)" = "$pp/$b" ] || exit 4
     find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + )
 }
-freekb() { command df -Pk "$H" | tail -1 | awk '{print $4}'; }
+freekb() { dfk | awk '{print $2}'; }
 
 # Biggest first, one record per action; paths outside $HOME are never offered.
 R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); R_DT=(); R_IX=(); N=0
@@ -829,7 +840,7 @@ while IFS=$'\t' read -r kb lv kd tg lb; do
   R_KB[N]=$kb; R_LV[N]=$lv; R_KD[N]=$kd; R_TG[N]=$tg; R_LB[N]=$lb; R_SEL[N]=0; R_IX[N]=$N
   R_DT[N]=$(labeldate "$lv" "$kd" "$tg" "$lb")
   N=$((N + 1))
-done <<< "$(sort -t$'\t' -k1,1nr "$REC" | awk -F'\t' 'NF>=5 && !seen[$3 FS $4]++')"
+done <<< "$(LC_ALL=C sort -t$'\t' -k1,1nr "$REC" | awk -F'\t' 'NF>=5 && !seen[$3 FS $4]++')"
 # run records are run with bash -c: keep the file that holds them around no longer than needed.
 rm -f "$REC"; REC=""
 [ "$N" -gt 0 ] || { echo "Note: nothing was deleted."; exit 0; }
@@ -1071,7 +1082,9 @@ STAGE=finished
 
 echo
 printf 'Done: %s succeeded, %s failed or skipped.\n' "$ok" "$fail"
-printf 'Free space: %s -> %s' "$(human "$before")" "$(human "$after")"
-[ "$after" -gt "$before" ] && printf ' (+%s)' "$(human $((after - before)))"
-echo
+if [ -n "$before" ] && [ -n "$after" ]; then
+  printf 'Free space: %s -> %s' "$(human "$before")" "$(human "$after")"
+  [ "$after" -gt "$before" ] && printf ' (+%s)' "$(human $((after - before)))"
+  echo
+fi
 [ "$fail" -eq 0 ]
