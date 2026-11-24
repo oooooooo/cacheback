@@ -42,6 +42,7 @@ echo "-- what cacheback probes (with PATH=/usr/bin:/bin):"
   probe "xargs -r works" 'command xargs -r true </dev/null'
   probe "find -H works" 'command find -H / -maxdepth 0'
   probe "find -ipath works" 'command find / -maxdepth 0 -ipath /'
+  probe "find -false works" 'command find / -maxdepth 0 -false'
   probe "du -d works" 'command du -k -d 0 /dev/null'
   probe "date -r works (BSD)" 'command date -r 0 +%Y'
   probe "sort -V works" 'printf "1\n2\n" | command sort -V'
@@ -89,7 +90,9 @@ res "$([ $rc -eq 0 ] && echo PASS || echo FAIL)" "cacheback -t, /bin/bash and BS
 [ -s "$S/t.err" ] && { echo "-t wrote to stderr:"; cat "$S/t.err"; }
 printf '%s\n' "$tsv" | awk -F'\t' '{n[$2 "/" $3]++} END {for (k in n) print "  " k ": " n[k]}'
 bad=$(printf '%s\n' "$tsv" | awk -F'\t' -v h="$HOME/" '($3=="delete"||$3=="empty") && index($4, h)!=1')
-if [ -z "$bad" ]; then res PASS "every delete/empty record is inside \$HOME"; else res FAIL "delete/empty records outside \$HOME:"; echo "$bad"; fi
+# With no records (-t failed) there is nothing to check: not a pass.
+if [ $rc -ne 0 ] || [ -z "$tsv" ]; then res FAIL "records inside \$HOME: not checked, -t gave no records"
+elif [ -z "$bad" ]; then res PASS "every delete/empty record is inside \$HOME"; else res FAIL "delete/empty records outside \$HOME:"; echo "$bad"; fi
 if command -v docker >/dev/null; then
   start=$(date +%s); "$CB" -n -q | sed -n '/=== Docker/,$p'; rc=${PIPESTATUS[0]}
   res "$([ $rc -eq 0 ] && echo PASS || echo FAIL)" "cacheback -n -q with your PATH ($(bash -c 'echo $BASH_VERSION')), Docker rows above: $(( $(date +%s) - start )) s"
@@ -119,10 +122,13 @@ Try, then note anything that looks wrong:
   - q quits ("Nothing was deleted."); or select ~/Library/Logs, y, y: it empties the
     throwaway dir, hidden file included
 EOF
-  (cd "$H" && "${NODOCKER[@]}" HOME="$H" PATH="$ND:/usr/bin:/bin" "$CB" -q -m 1 -p "$H/src") </dev/tty >/dev/tty 2>&1
+  (cd "$H" && "${NODOCKER[@]}" HOME="$H" PATH="$ND:/usr/bin:/bin" "$CB" -q -m 1 -p "$H/src") </dev/tty >/dev/tty 2>"$S/ui.err"; crc=$?
+  # The checklist draws on the terminal, not in the log: its errors are copied here.
+  [ -s "$S/ui.err" ] && { echo "cacheback wrote to stderr:"; cat "$S/ui.err"; }
   echo "after the checklist, the throwaway Logs holds: $(ls -A "$H/Library/Logs" | tr '\n' ' ')"
   printf 'Anything wrong? Type it on one line (Enter for nothing): '; read -r note </dev/tty
-  res INFO "checklist by hand: ${note:-no problems noted}"
+  if [ $crc -eq 0 ] && [ ! -s "$S/ui.err" ]; then res INFO "checklist by hand: ${note:-no problems noted}"
+  else res FAIL "checklist by hand: cacheback exit $crc${note:+; $note}"; fi
 fi
 
 sec "Summary"

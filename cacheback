@@ -228,7 +228,7 @@ $H/.local/share/claude/versions|Claude Code versions|~/.local/bin/claude links t
 $H/.local/share/cursor-agent/versions|Cursor Agent versions|~/.local/bin/cursor-agent links to the version in use
 $C|User cache dir (breakdown below)|review contents
 $C/Google|Android Studio caches (incl. Local History)|in the IDE: Help > Delete Leftover IDE Directories
-$C/node|Corepack's pnpm/yarn (installed tools)|corepack cache clean removes them; they are re-downloaded
+$C/node|Corepack pnpm/yarn (installed tools)|corepack cache clean removes them; they are re-downloaded
 $C/puppeteer|Puppeteer browsers|rm -rf $(qpath "$C/puppeteer") (if unused)
 $C/uv|uv cache|uv cache clean
 $C/pip|pip cache|python -m pip cache purge
@@ -425,9 +425,10 @@ docker_items() {
   done
   # Full IDs: the engine resolves a name before an ID prefix, so a short ID could name another
   # container.
+  # Inside $( ), case patterns start with "(": bash 3.2 ends the $( ) at a bare pattern's ")".
   out=$(printf '%s\n' "$ci" | while IFS='|' read -r id name img _ st _ fin cre size _; do
-    case $st in exited|created|dead) ;; *) continue ;; esac
-    case $id in *[!0-9a-f]*|'') continue ;; esac
+    case $st in (exited|created|dead) ;; (*) continue ;; esac
+    case $id in (*[!0-9a-f]*|'') continue ;; esac
     if [ -n "$(day "$fin")" ]; then key=$fin; when="last ran $(day "$fin")"
     else key=$cre; when="created $(day "$cre"), never ran"; fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$(bytes_kb "$size")" "docker rm $id" "docker rm $id" "${name#/} ($img), $when"
@@ -444,10 +445,10 @@ docker_items() {
   [ -z "$ids" ] || ii=$(docker image inspect --format \
     '{{.Id}}|{{join .RepoTags " "}}|{{.Metadata.LastTagTime}}|{{.Created}}|{{.Size}}' $ids 2>/dev/null)
   out=$(printf '%s\n' "$ii" | while IFS='|' read -r id tags tagged created size; do
-    case ${id#sha256:} in *[!0-9a-f]*|'') continue ;; esac
+    case ${id#sha256:} in (*[!0-9a-f]*|'') continue ;; esac
     printf '%s\n' "$used" | grep -Fxq -- "$id" && continue
     # Tags go into a command run with bash -c: only plain reference characters.
-    case $tags in *[!A-Za-z0-9._/:@\ -]*) continue ;; esac
+    case $tags in (*[!A-Za-z0-9._/:@\ -]*) continue ;; esac
     # --no-prune: untagged parent images were not measured or shown. A tag may be moved to
     # another image before the delete runs, so the checklist removes tags only while they all
     # still name the image that was measured.

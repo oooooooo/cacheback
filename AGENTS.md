@@ -206,6 +206,12 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
 - Must run on **macOS `/bin/bash` 3.2**: no associative arrays, no
   `mapfile`/`readarray`, no `${var,,}`. `+=`, `printf -v`, `sort -V` are OK
   (tested).
+- bash 3.2 finds the end of a `$( )` by counting parentheses and quotes, not
+  by parsing: inside one, start every `case` pattern with `(` (`(a|b) ...;;`),
+  and keep here-document bodies in `$(cat <<EOF ...)` free of a lone `'` or
+  `"` (`Corepack's` broke the whole script on macOS). `bash -n` on bash 4+
+  misses both; `tests/test_bash32_parse.sh` checks them (with `/bin/bash` on
+  a Mac, with `tests/lib/bash32_comsub.py` elsewhere).
 - Shebang is `#!/usr/bin/env bash`.
 - Every external command the script needs is in the check near the top
   (`Required commands not found`); add a new one there. `stty` is not (the
