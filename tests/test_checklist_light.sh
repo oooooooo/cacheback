@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016  # stub scripts are written with literal $ variables.
+# shellcheck disable=SC2016,SC2015  # stub scripts are written with literal $ variables; A && B || FAIL fails when either is false.
 # Tests that miss a docker stub must not reach the real engine (select-all would remove images).
 unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
 ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
@@ -35,19 +35,58 @@ H30=$(hs $ALL); H29=$(hs $((ALL - K[38]))); H40=$(hs "${K[40]}")
 col() { printf '%7s' "$(hs "$1")"; }   # the size column
 run "" > /dev/null; a0=$(n awk); s0=$(n stty)
 moves=$(printf 'j%.0s' $(seq 1 28))'\033[B\033[B'$(printf 'k%.0s' $(seq 1 27))'\033[A'
-run "$moves" > /dev/null; a1=$(n awk); s1=$(n stty)
+# 30 moves down from 1/30 wrap back to 1/30, the 28 moves up wrap at the first k: 3/30.
+out=$(run "$moves"); a1=$(n awk); s1=$(n stty)
+printf '%s\n' "${out##*cacheback  }" | grep -q '^0 selected, 0K   (3/30)' || { echo "FAIL: 58 moves do not end on 3/30"; fail=1; }
 [ "$a1" -eq "$a0" ] || { echo "FAIL: awk runs $a0 times with no keys, $a1 times after 58 moves"; fail=1; }
 [ "$s1" -eq $((s0 + 58)) ] || { echo "FAIL: stty size is not read once per key ($s0 -> $s1)"; fail=1; }
 # A selection key may format the new total once (6 selection keys here).
-out=$(run "$(printf 'j%.0s' $(seq 1 30))$(printf ' %.0s' $(seq 1 5))kkka"); a2=$(n awk)
+out=$(run "$(printf 'j%.0s' $(seq 1 29))$(printf ' %.0s' $(seq 1 5))kkka"); a2=$(n awk)
 [ "$a2" -le $((a0 + 6)) ] || { echo "FAIL: awk runs $a0 times with no keys, $a2 times after 6 selections"; fail=1; }
-# The last frame: the project scan offers the 30 largest (p40..p11); the cursor went to the end
-# (j stops there), space toggled the last row 5 times, k moved to p14, a selected everything.
+# The last frame: the project scan offers the 30 largest (p40..p11); the cursor went to the end,
+# space toggled the last row 5 times (space stays there), k moved to p14, a selected everything.
 last=${out##*cacheback  }
 chk() { printf '%s\n' "$last" | grep -Eq -- "$1" || { echo "FAIL: last frame lacks: $1"; fail=1; }; }
 chk "^30 selected, $H30   \\(27/30\\)"
 chk "^  \\[x\\] $(col "${K[31]}")  \\[project\\] ~/src/p31/node_modules - then npm/pnpm/yarn install"
 chk "^> \\[x\\] $(col "${K[14]}")  \\[project\\] ~/src/p14/node_modules "
+# The cursor wraps: up or k on the first row goes to the last one (p11, scrolled into view), down
+# or j on the last row goes back to the first (p40).
+frames() { printf '%s\n' "$1" | grep -o 'cacheback  [0-9]* selected, [^ ]*   ([0-9]*/30)' | sed 's/.*(//; s/)$//' | uniq | paste -sd' ' -; }
+for keys in 'k' '\033[A'; do
+  out=$(run "$keys")
+  [ "$(frames "$out")" = "1/30 30/30" ] || { echo "FAIL: $keys on the first row: $(frames "$out")"; fail=1; }
+  last=${out##*cacheback  }
+  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[11]}")  \\[project\\] ~/src/p11/node_modules " ||
+    { echo "FAIL: $keys on the first row: the last row p11 is not under the cursor"; fail=1; }
+  # The window scrolled to the end: the 21 rows p31..p11, no p32.
+  printf '%s\n' "$last" | grep -q 'p31/node_modules' && ! printf '%s\n' "$last" | grep -q 'p32/node_modules' ||
+    { echo "FAIL: $keys on the first row: the window does not show p31..p11"; fail=1; }
+done
+for keys in 'j' '\033[B'; do
+  out=$(run "k$keys")
+  [ "$(frames "$out")" = "1/30 30/30 1/30" ] || { echo "FAIL: $keys on the last row: $(frames "$out")"; fail=1; }
+  last=${out##*cacheback  }
+  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[40]}")  \\[project\\] ~/src/p40/node_modules " ||
+    { echo "FAIL: $keys on the last row: the first row p40 is not under the cursor"; fail=1; }
+  printf '%s\n' "$last" | grep -q 'p20/node_modules' && ! printf '%s\n' "$last" | grep -q 'p19/node_modules' ||
+    { echo "FAIL: $keys on the last row: the window does not show p40..p20"; fail=1; }
+done
+# The row the cursor wrapped to is the one selected and the one the confirmation lists; space
+# there stays on it.
+out=$(run 'k y\nn')
+printf '%s\n' "${out%%About to run*}" | grep -qF "cacheback  1 selected, $(hs "${K[11]}")   (30/30)" ||
+  { echo "FAIL: space after the wrap does not select p11 and stay on 30/30"; fail=1; }
+conf=${out##*About to run}; conf=${conf%%Delete 1 item*}
+[ "$(printf '%s\n' "$conf" | grep -c 'rm -rf')" -eq 1 ] && printf '%s\n' "$conf" | grep -qx "  $(col "${K[11]}")  rm -rf ~/src/p11/node_modules" ||
+  { echo "FAIL: the confirmation does not list p11 alone:"; printf '%s\n' "$conf"; fail=1; }
+# One row: every move stays on it, space selects it.
+O=$(mktemp -d) || exit 1; mkdir -p "$O/src/p/node_modules"; head -c 300000 /dev/urandom > "$O/src/p/node_modules/a"
+out=$(printf 'y\nkj\033[A\033[B q' | (cd "$O" && CB_ASSUME_TTY=1 HOME=$O CB_OS=linux NO_COLOR=1 TERM=xterm \
+  PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$O/src" 2>&1)); rm -rf "$O"
+hdrs=$(printf '%s\n' "$out" | grep -o 'cacheback  [0-9]* selected, [^ ]*   ([0-9]*/1)' | sed 's/ selected.*(/ /; s/)$//' | uniq | paste -sd' ' -)
+[ "$hdrs" = "cacheback  0 1/1 cacheback  1 1/1" ] || { echo "FAIL: one row: $hdrs"; fail=1; }
+printf '%s\n' "${out##*cacheback  }" | grep -q '^> \[x\] .*~/src/p/node_modules' || { echo "FAIL: one row: not selected under the cursor"; fail=1; }
 # The selected total follows every selection key: on and off, all and none, all but one, and the
 # confirmation screen (then n goes back to the list).
 out=$(run ' k aaaj y\nn')

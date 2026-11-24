@@ -1031,8 +1031,8 @@ while :; do
   draw
   readkey || { leave_ui; STAGE=finished; echo "Nothing was deleted."; exit 0; }
   case $KEY in
-    up|k) [ $cur -gt 0 ] && cur=$((cur - 1)) ;;
-    down|j) [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
+    up|k) cur=$(((cur + N - 1) % N)) ;;
+    down|j) cur=$(((cur + 1) % N)) ;;
     right|l) tree_view ;;
     ' ') toggle; [ $cur -lt $((N - 1)) ] && cur=$((cur + 1)) ;;
     a|A) select_all ;;
