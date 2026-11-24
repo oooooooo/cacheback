@@ -102,12 +102,21 @@ check eval 'printf "%s\n" "$out" | grep -q "~/src/a/node_modules, modified "'
 cleanup
 
 CASE="a stat shell function does not pick the stat that runs"; setup
-# A BSD-like stat on PATH (refuses -c), and BASH_ENV wraps a GNU stat in a function.
-cat > "$T/bin/stat" <<S
+# The stat on PATH and the stat that BASH_ENV wraps in a function are of opposite flavors: on
+# a GNU host the PATH one is BSD-like (refuses -c), on a BSD host (a Mac) it is GNU-like.
+if command stat -c %Y / >/dev/null 2>&1; then
+  cat > "$T/bin/stat" <<S
 #!/bin/sh
 [ "\$1" = -f ] || { echo "stat: illegal option -- c" >&2; exit 1; }
 fmt=\$(printf '%s' "\$2" | sed 's/%m/%Y/; s/%l/%h/'); shift 2; exec $(command -v stat) -c "\$fmt" "\$@"
 S
+else
+  cat > "$T/bin/stat" <<S
+#!/bin/sh
+[ "\$1" = -c ] || { echo "stat: invalid option -- 'f'" >&2; exit 1; }
+fmt=\$(printf '%s' "\$2" | sed 's/%Y/%m/; s/%h/%l/'); shift 2; exec $(command -v stat) -f "\$fmt" "\$@"
+S
+fi
 chmod +x "$T/bin/stat"; printf 'stat() { %s "$@"; }\n' "$(command -v stat)" > "$T/env.sh"
 f "$T/src/app/package.json" 10; f "$T/src/app/node_modules/a" 300000; stamp "$T/src/app" 202402020000
 check eval 'label "$(BASH_ENV=$T/env.sh recs -p "$T/src")" "$T/src/app/node_modules" | grep -q ", modified 2024-02-02 - "'
@@ -183,11 +192,10 @@ check eval 'label "$(recs -p "$T/src")" "$T/work/src/p/node_modules" | grep -q "
 cleanup
 
 CASE="a parent and a child of the same size (APFS dirs take no blocks) are not both taken"; setup
-cat > "$T/bin/du" <<S
-#!/bin/sh
-# Like APFS: directories take 0 blocks, so a dir holding only another dir has its size.
-exec $(command -v du) --apparent-size -B1K "\$@" 2>/dev/null || exec $(command -v du) "\$@"
-S
+# Like APFS: directories take 0 blocks, so a dir holding only another dir has its size. BSD du
+# has no --apparent-size; there (a Mac) the real du on APFS already counts dirs as 0 blocks.
+A=; command du --apparent-size -B1K -s /dev/null >/dev/null 2>&1 && A='--apparent-size -B1K'
+printf '#!/bin/sh\nexec %s %s "$@"\n' "$(command -v du)" "$A" > "$T/bin/du"
 chmod +x "$T/bin/du"
 f "$T/src/a/package.json" 10; f "$T/src/a/node_modules/x/node_modules/y" 300000
 r=$(recs -p "$T/src" -p "$T/src/a/node_modules/x")
