@@ -25,6 +25,12 @@ RES=()
 res() { RES+=("$1  $2"); echo "--> $1  $2"; }
 sec() { printf '\n===== %s =====\n' "$1"; }
 probe() { printf '%-34s ' "$1:"; if eval "$2" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+# Asked now, not after the long run: a question at the end scrolls by, and an Enter pressed
+# while waiting answers it.
+a=n
+if [ $TTY -eq 1 ]; then
+  printf 'At the end, open the checklist to try it by hand (a few minutes)? [y/N] '; read -r a </dev/tty
+fi
 
 sec "1. Machine"
 sw_vers 2>/dev/null || echo "sw_vers: not found (not macOS?)"
@@ -104,9 +110,8 @@ for p in "$HOME/src" "$HOME/work" "$HOME/ghq"; do
 done
 
 sec "6. The checklist in your terminal (throwaway HOME, by hand)"
-if [ $TTY -eq 1 ]; then
-  printf 'Open the checklist now? [y/N] '; read -r a </dev/tty
-else a=n; echo "stdin or stdout is not a terminal: skipped"; fi
+if [ $TTY -eq 0 ]; then echo "stdin or stdout is not a terminal: skipped"
+elif [ "$a" != y ]; then echo "not asked for at the start: skipped"; fi
 if [ "$a" = y ]; then
   mkdir -p "$H/Library/Logs/x" "$H/Library/Caches/someapp" "$H/src/c/node_modules/.pnpm/p" "$H/src/c/node_modules/react"
   printf '{}' > "$H/src/c/package.json"
