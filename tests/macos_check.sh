@@ -120,7 +120,9 @@ if [ "$a" = y ]; then
   head -c 6000000 /dev/urandom > "$H/src/c/node_modules/.pnpm/p/x"; head -c 900000 /dev/urandom > "$H/src/c/node_modules/react/x"
   cat <<'EOF'
 Try, then note anything that looks wrong:
-  - y at the first prompt; up/down and j/k move; Ctrl/Shift/Alt+arrows do nothing
+  - cacheback scans the throwaway HOME, then asks "Delete some of these now?" itself (its
+    first of three steps before deleting): y opens the checklist
+  - up/down and j/k move, and wrap at the ends; Ctrl/Shift/Alt+arrows do nothing
   - space selects, a selects all and none, s sorts by date and back
   - l or right on ~/src/c/node_modules shows a tree with bars; any key goes back
   - a long label is cut at the window's edge, not wrapped; resize the window too

@@ -249,7 +249,8 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   with `LC_ALL=C` (`lower`, `fpat`), and the `sort`s whose lines carry paths
   that are later deleted; case folding is then ASCII only. Not the
   whole script: the checklist cuts labels by characters.
-  `tests/test_odd_names.sh` covers both.
+  `tests/test_odd_names.sh` covers both; where the filesystem refuses such
+  names (APFS), it checks only the variables.
 - Avoid double counting in the cache total: children of `~/Library/Caches`,
   `~/.cache` and `~/.vscode-server` are excluded from `TOTAL` (see the `case`
   in the cache loop). Add new parent dirs there if you list both a parent and

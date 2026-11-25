@@ -91,21 +91,6 @@ cb() { # home args... -> cacheback's stdout; stderr in $P/err
 recs() { cb "$@" -t -m 1 | awk -F'\t' '$2=="project"{print $4}'; }
 noerr() { ! grep -qi "illegal byte" "$P/err"; }
 
-# A home with the byte, and one below a dir with the byte and a valid "e acute", scanned from
-# above and from itself.
-for os in mac linux; do
-  for top in "$P/caf$B" "$P/$(printf '\303\251')$B"; do
-    H=$top/home; rm -rf "$top"; mk "$H/src/app/node_modules"; mk "$H/.work/app/node_modules"; mk "$H/.gradle/x/node_modules"
-    for root in "$top" "$H"; do
-      CASE="$os: a home below a name that is not UTF-8, -p $root"
-      r=$(CB_OS=$os recs "$H" -p "$root"); check noerr
-      check eval 'printf "%s\n" "$r" | grep -qxF -- "$H/src/app/node_modules"'
-      check eval '! printf "%s\n" "$r" | grep -qF -- "$H/."'
-    done
-    rm -rf "$top"
-  done
-done
-
 # A tool variable with the byte comes before one that moves a tool dir into the scanned root.
 CASE="mac: NVM_DIR holds a byte that is not UTF-8; PNPM_HOME's dir is still a tool dir"
 H=$P/home; rm -rf "$H"; mk "$H/.nvm/versions/node/v18.0.0/lib/node_modules/npm"; mk "$H/src/app/node_modules"
@@ -116,28 +101,49 @@ check eval 'printf "%s\n" "$r" | grep -qxF -- "$H/src/app/node_modules"'
 out=$(NVM_DIR="$P/nvm$B" PNPM_HOME="$H/src/pnpmhome" CB_OS=mac cb "$H" -n -q -m 1 -p "$H/.nvm"); check noerr
 check eval 'printf "%s\n" "$out" | grep -qF "(skipped: ~/.nvm is a tool dir: installed tools are not offered)"'
 
-# Two projects whose names differ only by the byte: each is its own row, and deleting one
-# leaves the other.
-CASE="mac: caf and caf+byte: the one selected is deleted, not the other"
-H=$P/home; rm -rf "$H"
-mk "$H/src/caf$B/node_modules" 600000; echo '{}' > "$H/src/caf$B/package.json"
-mk "$H/src/caf/node_modules"; echo '{}' > "$H/src/caf/package.json"
-r=$(CB_OS=mac recs "$H" -p "$H/src"); check noerr
-check eval '[ "$(printf "%s\n" "$r" | grep -cxF -- "$H/src/caf$B/node_modules")" -eq 1 ]'
-check eval '[ "$(printf "%s\n" "$r" | grep -cxF -- "$H/src/caf/node_modules")" -eq 1 ]'
-lab=$(CB_OS=mac cb "$H" -t -m 1 -p "$H/src" | awk -F'\t' -v t="$H/src/caf$B/node_modules" '$4==t{print $5}')
-check eval 'printf "%s\n" "$lab" | grep -q ", modified [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] - "'
-# The larger one is the first row: space selects it, y and y delete it.
-out=$(printf 'y\n yy\n' | CB_ASSUME_TTY=1 CB_OS=mac cb "$H" -q -m 1 -p "$H/src"); check noerr
-check eval '[ ! -e "$H/src/caf$B/node_modules" ] && [ -e "$H/src/caf$B/package.json" ]'
-check eval '[ -e "$H/src/caf/node_modules/a" ]'
+# Names: APFS (and so macOS on most volumes) refuses to create a name that is not UTF-8, so
+# there only a variable can hold such a byte.
+if mkdir "$P/probe$B" 2>/dev/null; then
+  # A home with the byte, and one below a dir with the byte and a valid "e acute", scanned from
+  # above and from itself.
+  for os in mac linux; do
+    for top in "$P/caf$B" "$P/$(printf '\303\251')$B"; do
+      H=$top/home; rm -rf "$top"; mk "$H/src/app/node_modules"; mk "$H/.work/app/node_modules"; mk "$H/.gradle/x/node_modules"
+      for root in "$top" "$H"; do
+        CASE="$os: a home below a name that is not UTF-8, -p $root"
+        r=$(CB_OS=$os recs "$H" -p "$root"); check noerr
+        check eval 'printf "%s\n" "$r" | grep -qxF -- "$H/src/app/node_modules"'
+        check eval '! printf "%s\n" "$r" | grep -qF -- "$H/."'
+      done
+      rm -rf "$top"
+    done
+  done
 
-# A known cache below an XDG_CACHE_HOME with the byte is not an "Other items" row.
-CASE="mac: XDG_CACHE_HOME holds a byte that is not UTF-8; ~/.c?che/Google is not offered"
-H=$P/home; rm -rf "$H"; mk "$H/.c${B}che/Google/AndroidStudio" 2000000; mk "$H/.c${B}che/other" 2000000
-r=$(XDG_CACHE_HOME="$H/.c${B}che" CB_OS=mac cb "$H" -t -m 1); check noerr
-check eval '! printf "%s\n" "$r" | awk -F"\t" "{print \$4}" | grep -qxF -- "$H/.c${B}che/Google"'
-check eval 'printf "%s\n" "$r" | awk -F"\t" "{print \$4}" | grep -qxF -- "$H/.c${B}che/other"'
+  # Two projects whose names differ only by the byte: each is its own row, and deleting one
+  # leaves the other.
+  CASE="mac: caf and caf+byte: the one selected is deleted, not the other"
+  H=$P/home; rm -rf "$H"
+  mk "$H/src/caf$B/node_modules" 600000; echo '{}' > "$H/src/caf$B/package.json"
+  mk "$H/src/caf/node_modules"; echo '{}' > "$H/src/caf/package.json"
+  r=$(CB_OS=mac recs "$H" -p "$H/src"); check noerr
+  check eval '[ "$(printf "%s\n" "$r" | grep -cxF -- "$H/src/caf$B/node_modules")" -eq 1 ]'
+  check eval '[ "$(printf "%s\n" "$r" | grep -cxF -- "$H/src/caf/node_modules")" -eq 1 ]'
+  lab=$(CB_OS=mac cb "$H" -t -m 1 -p "$H/src" | awk -F'\t' -v t="$H/src/caf$B/node_modules" '$4==t{print $5}')
+  check eval 'printf "%s\n" "$lab" | grep -q ", modified [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] - "'
+  # The larger one is the first row: space selects it, y and y delete it.
+  out=$(printf 'y\n yy\n' | CB_ASSUME_TTY=1 CB_OS=mac cb "$H" -q -m 1 -p "$H/src"); check noerr
+  check eval '[ ! -e "$H/src/caf$B/node_modules" ] && [ -e "$H/src/caf$B/package.json" ]'
+  check eval '[ -e "$H/src/caf/node_modules/a" ]'
+
+  # A known cache below an XDG_CACHE_HOME with the byte is not an "Other items" row.
+  CASE="mac: XDG_CACHE_HOME holds a byte that is not UTF-8; ~/.c?che/Google is not offered"
+  H=$P/home; rm -rf "$H"; mk "$H/.c${B}che/Google/AndroidStudio" 2000000; mk "$H/.c${B}che/other" 2000000
+  r=$(XDG_CACHE_HOME="$H/.c${B}che" CB_OS=mac cb "$H" -t -m 1); check noerr
+  check eval '! printf "%s\n" "$r" | awk -F"\t" "{print \$4}" | grep -qxF -- "$H/.c${B}che/Google"'
+  check eval 'printf "%s\n" "$r" | awk -F"\t" "{print \$4}" | grep -qxF -- "$H/.c${B}che/other"'
+else
+  echo "note: this filesystem refuses names that are not UTF-8: the name cases are skipped"
+fi
 
 [ $fail -eq 0 ] && echo PASS
 exit $fail
