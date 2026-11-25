@@ -288,6 +288,11 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
 
 - [x] Run on real WSL2 (Ubuntu): `/var/*` entries, `~/.cursor-server`
       detection and the WSL note work.
+- [x] Run on a real Mac (macOS 27.2.1, `/bin/bash` 3.2.57, BSD tools):
+      `tests/macos_check.sh` passes, the checklist by hand included (issues
+      #1 and #2). It found that the script did not parse on bash 3.2
+      (`tests/test_bash32_parse.sh` now checks that on Linux too) and test
+      stubs that assumed GNU `stat` and `du`.
 - [x] Add LICENSE (MIT) and README.
 - [x] Removed the "Old versions" section: a Codex review found that the
       in-use version could be offered (wrong groups, other roots, tool
@@ -332,6 +337,14 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
         shows `/*`.
   - [x] `-t` emits `delete` records outside `$HOME` (`emit` drops them;
         `tests/test_safety_paths.sh`).
+  - [x] A byte that is not UTF-8 in a path or a tool variable made the
+        Mac's `tr`/`sed`/`find -ipath` fail, so `-p` offered tool dirs and
+        the hidden dirs of `~` (`tests/test_odd_names.sh`; APFS refuses such
+        names, so on a Mac only the variables were checked).
+  - [ ] Case folding is ASCII only (`LC_ALL=C`): a root or tool variable
+        typed in another non-ASCII case than the disk spells it (or NFC vs
+        NFD) misses the tool-dir match. Comparing by device and inode
+        (`-ef`) would catch both (not reproduced).
 - [ ] Ideas not implemented yet (from a Codex review): `$TMPDIR` /
       `DARWIN_USER_CACHE_DIR` on macOS, Docker buildx builders
       (`docker buildx du`).
