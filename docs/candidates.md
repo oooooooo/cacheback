@@ -36,7 +36,7 @@ Status legend for future work: `[ ]` not done, `[x]` adopted, `[-]` rejected
   cache (written by Cargo `target`, `.pytest_cache`, `.mypy_cache`,
   `.ruff_cache`, uv, ...). A generic `find -name CACHEDIR.TAG` pass in `-p`
   mode (and possibly under `~`) catches unlisted caches safely.
-- [ ] **Marker-file gating for `-p`** (kondo, npkill). Only flag an artifact
+- [x] **Marker-file gating for `-p`** (kondo, npkill). Only flag an artifact
   dir when its project marker sits next to it, e.g. `target` only with
   `Cargo.toml` / `pom.xml` / `build.sbt`; `vendor` only with `composer.json`.
   `cacheback` currently matches `target` unconditionally. Required before

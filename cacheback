@@ -615,6 +615,60 @@ lastmod() { # project dir -> YYYY-MM-DD of its newest file; build outputs, .git 
   case $e in ''|*[!0-9]*) ;; *) ymd "$e" ;; esac
 }
 fpat() { printf '%s' "$1" | LC_ALL=C sed 's/[][\\*?]/\\&/g'; }   # a path as a literal find -path pattern
+TAGSIG='Signature: 8a477f597d28d172789f06886806bc55'   # a CACHEDIR.TAG starts with it
+has() { # dir names... -> true if one of the names is a file in dir
+  local d=$1 f; shift
+  for f in "$@"; do [ -f "$d/$f" ] && return 0; done
+  return 1
+}
+cachetag() { [ -f "$1/CACHEDIR.TAG" ] && [ ! -L "$1/CACHEDIR.TAG" ] && [ "$(head -c 43 "$1/CACHEDIR.TAG" 2>/dev/null)" = "$TAGSIG" ]; }
+isbuilt() { # physical path of a dir named like a build output -> true if it shows it is one: the
+  # project file it is built from is next to it, or it marks itself. The name alone also matched
+  # src/docs/target and an app's node_modules.
+  local d=${1%/*} x
+  case ${1##*/} in
+    node_modules) has "$d" package.json deno.json deno.jsonc pnpm-workspace.yaml ;;
+    target) has "$d" Cargo.toml pom.xml build.sbt || cachetag "$1" ;;   # the tag: CARGO_TARGET_DIR
+    .next) has "$d" package.json next.config.js next.config.mjs next.config.cjs next.config.ts ;;
+    .turbo) has "$d" package.json turbo.json ;;
+    .parcel-cache) has "$d" package.json ;;
+    .pytest_cache|.mypy_cache|.ruff_cache) cachetag "$1" ;;
+    # Only compiled files (Finder may add .DS_Store); an unreadable dir is not one.
+    __pycache__) x=$(LC_ALL=C find "$1" -mindepth 1 ! -name '*.pyc' ! -name .DS_Store -print -o ! -type f -print 2>/dev/null) &&
+      [ -z "$x" ] ;;
+    .venv) [ -f "$1/pyvenv.cfg" ] ;;
+    .gradle) has "$d" settings.gradle settings.gradle.kts build.gradle build.gradle.kts gradlew ;;
+    .dart_tool) has "$d" pubspec.yaml ;;
+    Pods) has "$d" Podfile Podfile.lock ;;
+    *) return 1 ;;
+  esac
+}
+installed() { # physical path -> true if it is in an app bundle or an npm prefix, also above the
+  # root: an Electron app ships app/package.json next to app/node_modules. Names are matched in
+  # lowercase on macOS (Foo.APP is a bundle there); lower keeps the length, so both walk up alike.
+  local a=$1 l=$1
+  [ "$OS" = mac ] && l=$(lower "$a")
+  while :; do
+    case $l in *.app) [ -f "$a/Contents/Info.plist" ] && return 0 ;; esac
+    case $l in */lib/node_modules) [ -f "${a%/*}/package.json" ] || return 0 ;; esac
+    case $a in /*/*) a=${a%/*}; l=${l%/*} ;; *) return 1 ;; esac
+  done
+}
+outputs() { # NUL-separated dirs named like build outputs -> the ones that are, NUL-separated
+  local p pp
+  while IFS= read -r -d '' p; do
+    # du output is line-based: a newline in a path would be read as a different, real path.
+    case $p in *$'\n'*) continue ;; esac
+    pp=$(phys "$p") || continue
+    installed "$pp" && continue
+    if isbuilt "$pp"; then printf '%s\0' "$p"
+    # A target that is not one may hold projects (docs/target/app). Other names that fail still
+    # hold installed packages (a node_modules without package.json), so they are not searched.
+    elif [ "${pp##*/}" = target ]; then
+      LC_ALL=C find -H "$p" -mindepth 1 -type d \( "${ART[@]}" \) -prune -print0 2>/dev/null | outputs
+    fi
+  done
+}
 pick_dirs() { # "bound<TAB>dir" lines, largest bound first -> "freed<TAB>shared<TAB>dir" per dir taken
   # The bound (du -l, or du alone) is at least what deleting a dir frees, so dirs are measured
   # exactly (on their own) only until no smaller one can reach the top 30. Each dir is taken
@@ -723,10 +777,7 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
     # -H: a root that is a symlink (~/src -> ~/ghq/src) is followed; links below it are not.
     # LC_ALL=C: the Mac's -ipath matches no pattern holding a byte that is not UTF-8.
     LC_ALL=C find -H "$root" -type d \( "${skip[@]}" \) -prune -o -type d \( "${ART[@]}" \) "${keep[@]}" -prune -print0 2>/dev/null
-  done | while IFS= read -r -d '' p; do
-    # du output is line-based: a newline in a path would be read as a different, real path.
-    case $p in *$'\n'*) ;; *) printf '%s\0' "$p" ;; esac
-  done | xargs -0 "${XR[@]}" "${XN[@]}" "${DUB[@]}" 2>/dev/null | LC_ALL=C sort -nr | pick_dirs |
+  done | outputs | xargs -0 "${XR[@]}" "${XN[@]}" "${DUB[@]}" 2>/dev/null | LC_ALL=C sort -nr | pick_dirs |
     LC_ALL=C sort -nr | head -30 | split_links | LC_ALL=C sort -nr | head -30 | {
     LM_D=(); LM_V=()
     while IFS=$'\t' read -r kb so sl p; do

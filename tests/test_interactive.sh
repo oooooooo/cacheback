@@ -22,6 +22,7 @@ setup() {
   mk "$T/.cache/unknownapp" 3000000  # Other items: delete
   mk "$T/src/app/node_modules" 2000000  # project, inside $HOME
   mk "$O/proj/node_modules" 1000000     # project, outside $HOME: never offered
+  echo "{}" > "$T/src/app/package.json"; echo "{}" > "$O/proj/package.json"
   mkdir -p "$T/bin"
   printf '#!/bin/sh\necho "$@" > "$HOME/npm-called"\n' > "$T/bin/npm"; chmod +x "$T/bin/npm"
 }

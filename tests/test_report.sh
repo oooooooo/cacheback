@@ -15,7 +15,7 @@ mk() { mkdir -p "$1"; head -c 2000000 /dev/zero > "$1/a"; }
 mk "$T/.npm/_logs"; mk "$T/.npm/_npx"; mk "$T/.npm/_cacache"; mk "$T/.m2/repository"; mk "$T/.local/share/Trash/files"
 mk "$T/.cache/uv"; mk "$T/.cache/unknownapp"; mk "$T/.cache/my app"; mk "$T/.cache/a\$(touch PWNED)b"; mk "$T/.cache/q\"x"; mk "$T/.cache/trail "; mk "$T/.cache/we#d"; mk "$T/.cache/it's"; mk "$T/.cache/b\\s&x"
 mkdir -p "$T/src/app/node_modules"
-head -c 10000 /dev/zero > "$T/src/app/node_modules/x"
+head -c 10000 /dev/zero > "$T/src/app/node_modules/x"; echo "{}" > "$T/src/app/package.json"
 fail=0
 check() { printf '%s\n' "$out" | grep -Eq -- "$1" || { echo "FAIL: $2"; fail=1; }; }
 out=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1)

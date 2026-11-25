@@ -43,6 +43,7 @@ cleanup
 
 CASE="folder times, .DS_Store and a removed nested output are no change"; setup
 f "$T/src/py/pyproject.toml" 10; f "$T/src/py/src/pkg/mod.py" 10; f "$T/src/py/.venv/lib/x" 300000
+f "$T/src/py/.venv/pyvenv.cfg" 10
 stamp "$T/src/py" 202201010000
 f "$T/src/py/src/pkg/__pycache__/mod.pyc" 300000; f "$T/src/py/.DS_Store" 10
 check eval 'label "$(recs -p "$T/src")" "$T/src/py/.venv" | grep -q ", modified 2022-01-01 - "'
@@ -149,7 +150,8 @@ check eval '[ "$(printf "%s" "$conf" | sed "1d")" = "$want" ]'
 cleanup
 
 CASE="a dir name that looks like a date note is not the row's date"; setup
-f "$T/src/x, modified 2019-01-01 - y/node_modules/a" 300000     # no project file: no date
+f "$T/src/x, modified 2019-01-01 - y/.venv/a" 300000     # nothing beside it: no date
+f "$T/src/x, modified 2019-01-01 - y/.venv/pyvenv.cfg" 10
 f "$T/src/app/package.json" 10; f "$T/src/app/node_modules/a" 200000; stamp "$T/src/app" 202404040000
 out=$(printf 'y\nsq' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1))
 rows=$(printf '%s\n' "${out##*cacheback  }" | grep -o '~/src/[a-z]*' | tr '\n' ' ')
@@ -180,6 +182,7 @@ cleanup
 
 CASE="a root inside a found build output is not counted twice"; setup
 f "$T/src/a/package.json" 10; f "$T/src/a/node_modules/x/node_modules/y" 300000; f "$T/src/a/node_modules/z" 300000
+f "$T/src/a/node_modules/x/package.json" 10   # x/node_modules is one too: left out as inside a/node_modules
 r=$(recs -p "$T/src" -p "$T/src/a/node_modules/x")
 check eval '[ "$(printf "%s\n" "$r" | cut -f4)" = "$T/src/a/node_modules" ]'
 cleanup
@@ -198,12 +201,15 @@ A=; command du --apparent-size -B1K -s /dev/null >/dev/null 2>&1 && A='--apparen
 printf '#!/bin/sh\nexec %s %s "$@"\n' "$(command -v du)" "$A" > "$T/bin/du"
 chmod +x "$T/bin/du"
 f "$T/src/a/package.json" 10; f "$T/src/a/node_modules/x/node_modules/y" 300000
+: > "$T/src/a/node_modules/x/package.json"   # x/node_modules is one too; empty: the sizes stay equal
 r=$(recs -p "$T/src" -p "$T/src/a/node_modules/x")
 check eval '[ "$(printf "%s\n" "$r" | grep -c .)" -eq 1 ]'
 cleanup
 
 CASE="a root with glob characters above a home named like a build output"; setup
 H2="$T/w[1]*/target/me"; mkdir -p "$H2/src/a/node_modules"; head -c 300000 /dev/urandom > "$H2/src/a/node_modules/a"
+echo '{}' > "$H2/src/a/package.json"
+: > "$T/w[1]*/Cargo.toml"   # the home's target would pass as a build output: it is kept as above ~
 out=$(cd "$H2" && HOME=$H2 CB_OS=linux NO_COLOR=1 PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$T/w[1]*" 2>&1)
 check eval '! section "$out" | grep -qF -- "-> rm -rf $T/w[1]*/target "'
 check eval 'section "$out" | grep -q "~/src/a/node_modules"'

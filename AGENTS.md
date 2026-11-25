@@ -75,7 +75,22 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
    container template must use `.ID`: with `.Id` the CLI falls back to the
    JSON map, where a container without mounts has no `HostConfig.Mounts` and
    the template fails (Docker 29).
-5. Optional project scan (`-p`). Roots are resolved first (`ROOTS`, logical;
+5. Optional project scan (`-p`). A dir named like a build output (`ART`)
+   is offered only if it shows it is one (`isbuilt`, on its physical path):
+   the project file it is built from is next to it (`node_modules` with
+   `package.json`, `deno.json(c)` or `pnpm-workspace.yaml`; `target` with
+   `Cargo.toml`, `pom.xml` or `build.sbt`; `.gradle`, `.dart_tool`, `Pods`,
+   `.next`, `.turbo`, `.parcel-cache` likewise), or it marks itself (a
+   `CACHEDIR.TAG` with the standard signature, read as a regular file:
+   `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, a moved `target`;
+   `pyvenv.cfg` in `.venv`; only `*.pyc` and `.DS_Store` in `__pycache__`).
+   Nothing in an app bundle (`*.app` with `Contents/Info.plist`) or an npm
+   prefix (`X/lib/node_modules` without `X/lib/package.json`) is offered,
+   also above the root and case-insensitively on macOS (`installed`): an
+   Electron app ships `package.json` next to its `node_modules`. A `target`
+   that fails is searched further (`docs/target/app/node_modules`); other
+   names that fail hold installed packages and are not (`outputs`).
+   Roots are resolved first (`ROOTS`, logical;
    `RPHYS`, physical), so a missing one is reported, not fed into the NUL
    pipeline; `find -H` follows a root that is a symlink. The hidden dirs of
    `~`, `~/Library` and `~/Android` hold tool installs (`~/.gradle`, global
@@ -318,10 +333,12 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
         installed package managers (`~/.cache/node`).
   - [x] `LISTED` holds only known paths above the threshold, so a known
         child can become an "Other items" `rm` (not reproduced; timing).
-  - [ ] `-p` matches names only: `~/Applications/*.app`, Homebrew and
-        `src/docs/target` (no project marker) are offered (conda and
-        `~/go/pkg` are tool dirs now).
-        Land marker gating (docs/candidates.md section 0).
+  - [x] `-p` matched names only: `~/Applications/*.app`, Homebrew and
+        `src/docs/target` (no project marker) were offered. Marker gating
+        (`tests/test_project_markers.sh`).
+  - [ ] A `node_modules` or `Pods` committed to git (vendored, maybe with
+        local edits) passes marker gating; it is not re-downloadable.
+        Excluding candidates that hold tracked files needs `git`.
   - [ ] `run` records run in the caller's directory and are not bound to the
         measured path (`npm_config_cache`, `.npmrc`, Yarn Berry project
         cache, NuGet `all`); dedup by command hides the other paths.

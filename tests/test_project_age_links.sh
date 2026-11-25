@@ -30,7 +30,8 @@ setup() {
   f "$T/src/old/package.json" 10; f "$T/src/old/lib/x.js" 10; f "$T/src/old/node_modules/a" 3000000
   f "$T/src/old/.git/FETCH_HEAD" 10                 # a fetch is not a change to the project
   stamp "$T/src/old" 202201010000; touch -t 202403031200 "$T/src/old/lib/x.js"
-  f "$T/src/bare/node_modules/a" 500000             # nothing beside it: no date
+  # nothing beside it: no date (a .venv shows it is one by itself, a node_modules needs a package.json)
+  f "$T/src/bare/.venv/pyvenv.cfg" 10; f "$T/src/bare/.venv/a" 500000
   f "$T/.cache/unknownapp/a" 5000000                # an "Other items" row: no date
 }
 cleanup() { rm -rf "$T"; }
@@ -49,7 +50,7 @@ big=$(kb "$T/store/v3/big")
 row " +$(hs "$(kb "$T/src/old/node_modules")")  ~/src/old/node_modules, modified 2024-03-03 +-> rm -rf ~/src/old/node_modules$n\)"
 row " +$(hs "$(kb "$T/src/inner/node_modules")")  ~/src/inner/node_modules, modified 2023-01-02 +-> rm -rf ~/src/inner/node_modules$n\)"
 row " +$(hs $(($(kb "$T/src/linked/node_modules") - big)))  ~/src/linked/node_modules, modified 2025-02-03 +-> rm -rf ~/src/linked/node_modules$n; $(hs "$big") more is hard-linked from elsewhere and stays\)"
-row " +$(hs "$(kb "$T/src/bare/node_modules")")  ~/src/bare/node_modules +-> rm -rf ~/src/bare/node_modules$n\)"
+row " +$(hs "$(kb "$T/src/bare/.venv")")  ~/src/bare/\.venv +-> rm -rf ~/src/bare/\.venv +\(then uv sync / python -m venv\)"
 # Ordered by the size that is freed: linked holds the most, but most of it is the store's.
 check eval '[ "$(printf "%s\n" "$sec" | sed -n "s|^ *[^ ]*  ~/src/\([a-z]*\)/.*|\1|p" | tr "\n" " ")" = "old inner linked bare " ]'
 cleanup
@@ -60,7 +61,7 @@ rec() { printf '%s\n' "$tsv" | awk -F'\t' -v t="$T/src/$1/node_modules" '$4==t';
 check eval '[ "$(rec linked | cut -f1)" -eq $(($(du -sk "$T/src/linked/node_modules" | cut -f1) - $(du -sk "$T/store/v3/big" | cut -f1))) ]'
 check eval '[ "$(rec inner | cut -f1)" -eq "$(du -sk "$T/src/inner/node_modules" | cut -f1)" ]'
 check eval '[ "$(rec old | cut -f5)" = "~/src/old/node_modules, modified 2024-03-03 - then npm/pnpm/yarn install" ]'
-check eval '[ "$(rec bare | cut -f5)" = "~/src/bare/node_modules - then npm/pnpm/yarn install" ]'
+check eval '[ "$(printf "%s\n" "$tsv" | awk -F"\t" -v t="$T/src/bare/.venv" '\''$4==t'\'' | cut -f5)" = "~/src/bare/.venv - then uv sync / python -m venv" ]'
 cleanup
 
 # Rows of the last frame, top to bottom: "> " marks the cursor; the date column is skipped.
@@ -82,7 +83,7 @@ CASE="select after sorting deletes that item"; setup
 # s (date order: inner old linked .cache bare; the cursor stays on .cache), j to bare, space
 # selects it, y, y. In size order j would have gone to old.
 out=$(keys 'y\nsj yy\n')
-check eval '[ ! -e "$T/src/bare/node_modules" ]'
+check eval '[ ! -e "$T/src/bare/.venv" ]'
 check eval '[ -e "$T/src/old/node_modules/a" ] && [ -e "$T/src/inner/node_modules/a" ]'
 check eval '[ -e "$T/src/linked/node_modules/own" ] && [ -e "$T/.cache/unknownapp/a" ]'
 check eval '[ -e "$T/store/v3/big" ]'
@@ -102,7 +103,7 @@ out=$(keys 'y\nj ssyy\n')
 conf=${out##*About to run}; conf=${conf%%==>*}
 check eval 'printf "%s\n" "$conf" | grep -q "^Delete 1 item(s), about "'
 check eval '[ "$(printf "%s\n" "$conf" | grep -c "rm -rf ")" -eq 1 ] && printf "%s\n" "$conf" | grep -q "rm -rf ~/src/old/node_modules$"'
-check eval '[ ! -e "$T/src/old/node_modules" ] && [ -e "$T/src/inner/node_modules/a" ] && [ -e "$T/src/bare/node_modules/a" ]'
+check eval '[ ! -e "$T/src/old/node_modules" ] && [ -e "$T/src/inner/node_modules/a" ] && [ -e "$T/src/bare/.venv/a" ]'
 cleanup
 
 CASE="a after sorting selects every row"; setup
@@ -113,10 +114,12 @@ cleanup
 
 CASE="nested build outputs, three links, a project at the home dir"; setup
 f "$T/src/old/packages/x/node_modules/y" 10          # a newer nested node_modules: not a change
+f "$T/src/old/packages/x/package.json" 10
 stamp "$T/src/old" 202201010000; touch -t 202403031200 "$T/src/old/lib/x.js"
 f "$T/src/tri/package.json" 10; f "$T/src/tri/node_modules/a" 1000000; stamp "$T/src/tri" 202101010000
 ln "$T/src/tri/node_modules/a" "$T/src/tri/node_modules/b"; ln "$T/src/tri/node_modules/a" "$T/store/tri"
 f "$T/node_modules/a" 10; f "$T/.config/app/state" 10  # ~ itself is no project: no date
+f "$T/package.json" 10
 out=$(cb -n); sec=${out#*=== Regenerable build outputs in project trees (top 30) ===}; sec=${sec%%===*}
 check eval 'printf "%s\n" "$sec" | grep -q "~/src/old/node_modules, modified 2024-03-03 "'
 check eval 'printf "%s\n" "$sec" | grep -q "~/src/tri/node_modules, modified 2021-01-01 .*; $(hs "$(kb "$T/store/tri")") more is hard-linked from elsewhere and stays)$"'

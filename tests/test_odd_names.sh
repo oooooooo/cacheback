@@ -94,6 +94,7 @@ noerr() { ! grep -qi "illegal byte" "$P/err"; }
 # A tool variable with the byte comes before one that moves a tool dir into the scanned root.
 CASE="mac: NVM_DIR holds a byte that is not UTF-8; PNPM_HOME's dir is still a tool dir"
 H=$P/home; rm -rf "$H"; mk "$H/.nvm/versions/node/v18.0.0/lib/node_modules/npm"; mk "$H/src/app/node_modules"
+echo '{}' > "$H/src/app/package.json"
 mk "$H/src/pnpmhome/global/5/node_modules"; echo '{}' > "$H/src/pnpmhome/global/5/package.json"
 r=$(NVM_DIR="$P/nvm$B" PNPM_HOME="$H/src/pnpmhome" CB_OS=mac recs "$H" -p "$H/src"); check noerr
 check eval '! printf "%s\n" "$r" | grep -qF -- "$H/src/pnpmhome"'
@@ -109,6 +110,8 @@ if mkdir "$P/probe$B" 2>/dev/null; then
   for os in mac linux; do
     for top in "$P/caf$B" "$P/$(printf '\303\251')$B"; do
       H=$top/home; rm -rf "$top"; mk "$H/src/app/node_modules"; mk "$H/.work/app/node_modules"; mk "$H/.gradle/x/node_modules"
+      # Each has its package.json: the hidden ones are left out as hidden dirs of ~, not as unbuilt.
+      for d in src/app .work/app .gradle/x; do echo '{}' > "$H/$d/package.json"; done
       for root in "$top" "$H"; do
         CASE="$os: a home below a name that is not UTF-8, -p $root"
         r=$(CB_OS=$os recs "$H" -p "$root"); check noerr

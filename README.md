@@ -68,7 +68,9 @@ Never offered for deleting:
 - paths outside your home directory, and anything that needs `sudo` (Docker
   items and tool commands act on the tool's own data)
 - running containers, images in use, and Docker volumes (they may hold data)
-- with `-p`, anything inside tool dirs such as `~/.nvm` or `~/.cargo`
+- with `-p`, anything inside tool dirs such as `~/.nvm` or `~/.cargo`, app
+  bundles (`.app`) and npm's global installs, and a dir that has only the name
+  of a build output (`docs/target` without `Cargo.toml`)
 
 `[review]` rows may still be needed: check them before selecting.
 

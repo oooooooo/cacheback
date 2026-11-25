@@ -20,11 +20,32 @@ fail=0
 # Without the sandbox, HOME would be /home, a real dir that the select-all checklist below accepts.
 P=$(mktemp -d) || exit 1; trap 'rm -rf "$P"' EXIT; T=$P/home; mkdir "$T" || exit 1
 mk() { mkdir -p "$1"; head -c 300000 /dev/urandom > "$1/a"; }
+# Every dir named like a build output gets what shows it is one (the scan offers it only then),
+# so the dirs that must stay out are kept out by the protection under test, not by a missing
+# marker. An npm prefix (X/lib/node_modules) stays without lib/package.json, as installed; a
+# node_modules with a package.json at X/app, outside lib/, is kept out by the tool dir alone.
+built() { # dir named like a build output
+  local p=${1%/*}
+  case ${1##*/} in
+    __pycache__) mkdir -p "$1"; head -c 300000 /dev/urandom > "$1/a.pyc" ;;   # compiled files only
+    *) mk "$1" ;;
+  esac
+  case ${1##*/} in
+    node_modules) case $p in
+        */lib) mk "${p%/lib}/app/node_modules"; echo '{}' > "${p%/lib}/app/package.json" ;;
+        *) echo '{}' > "$p/package.json" ;;
+      esac ;;
+    target) : > "$p/Cargo.toml" ;;
+    .dart_tool) : > "$p/pubspec.yaml" ;;
+    .gradle) : > "$p/settings.gradle" ;;
+  esac
+}
 fixture() {
   mk "$T/.gradle/wrapper/dists/gradle-7.0"; mk "$T/.nvm/versions/node/v18.0.0/lib/node_modules/npm"
-  mk "$T/Library/Android/sdk/x/node_modules"; mk "$T/Android/Sdk/x/node_modules"
-  mk "$T/src/app/node_modules"; mk "$T/src/app/.gradle"; mk "$T/.work/app/node_modules"
+  built "$T/Library/Android/sdk/x/node_modules"; built "$T/Android/Sdk/x/node_modules"
+  built "$T/src/app/node_modules"; built "$T/src/app/.gradle"; built "$T/.work/app/node_modules"
   printf 'org.gradle.jvmargs=-Xmx4g\n' > "$T/.gradle/gradle.properties"
+  : > "$T/build.gradle"   # ~/.gradle would pass as a build output: only the pruning of ~'s hidden dirs keeps it out
 }
 fixture
 cb() { (cd "$T" && HOME=$T CB_OS=mac NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" "$@" 2>/dev/null); }
@@ -56,12 +77,13 @@ for spec in "$T|$T/up/home" "$T|$P/alias" "$P/alias|$T" "$P/alias|$P/alias/up/ho
   printf 'y\nayy\n' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$h CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$root" >/dev/null 2>&1)
   [ -e "$T/.gradle/gradle.properties" ] && [ -e "$T/.gradle/wrapper/dists/gradle-7.0/a" ] &&
     [ -e "$T/.nvm/versions/node/v18.0.0/lib/node_modules/npm/a" ] && [ -e "$T/Library/Android/sdk/x/node_modules/a" ] &&
-    [ -e "$T/Android/Sdk/x/node_modules/a" ] || { echo "FAIL: HOME=$h -p $root: the checklist deleted a tool dir"; fail=1; }
+    [ -e "$T/Android/Sdk/x/node_modules/a" ] && [ -e "$T/.work/app/node_modules/a" ] || { echo "FAIL: HOME=$h -p $root: the checklist deleted a tool dir"; fail=1; }
   [ ! -e "$T/src/app/node_modules" ] || { echo "FAIL: HOME=$h -p $root: the project's node_modules was not deleted"; fail=1; }
 done
 rm "$T/up"; fixture
 # macOS: a home dir named with capitals, scanned from above. Its tool dirs stay out of the records.
 M="$P/Mac/Home"; mkdir -p "$M/.gradle/wrapper/dists/x" "$M/src/a/node_modules"
+echo '{}' > "$M/src/a/package.json"; : > "$M/build.gradle"
 head -c 300000 /dev/urandom > "$M/.gradle/wrapper/dists/x/a"; head -c 300000 /dev/urandom > "$M/src/a/node_modules/a"
 for root in "$P/Mac" "$M"; do
   t=$(cd "$M" && HOME=$M CB_OS=mac PATH=$ND:/usr/bin:/bin "$CB" -t -p "$root" 2>/dev/null | awk -F'\t' '$2=="project"{print $4}')
@@ -79,6 +101,8 @@ cb -t -p "/$P" | awk -F'\t' '$2=="project"{print $4}' | grep -qx "$T/src/app/nod
 # printed rm -rf would delete the home dir.
 for h in "$P/w/target" "$P/w/target/me"; do
   mkdir -p "$h/src/a/node_modules"; head -c 300000 /dev/urandom > "$h/src/a/node_modules/a"
+  echo '{}' > "$h/src/a/package.json"
+  : > "$P/w/Cargo.toml"   # $P/w/target passes as a build output: only being ~ or above it keeps it out
   rep=$(cd "$h" && HOME=$h CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$P/w" 2>&1)
   sec=${rep#*=== Regenerable build outputs in project trees (top 30) ===}; sec=${sec%%===*}
   printf '%s\n' "$sec" | grep -Eq -- "-> rm -rf ($P/w/target|~)( |\$)" && { echo "FAIL: HOME=$h: the home dir or a dir above it is a row"; fail=1; }
@@ -90,7 +114,7 @@ rm -rf "$P/w"
 for d in .nvm/versions/node/v20/lib/node_modules .volta/tools/image/node/20/lib/node_modules \
     .config/yarn/global/node_modules .local/share/pnpm/global/5/node_modules go/pkg/mod/x/node_modules \
     miniconda3/pkgs/x/node_modules .vscode-server/extensions/x/node_modules .cargo/registry/x/target; do
-  mk "$T/$d"
+  built "$T/$d"
   r=${d%%/*}; [ "$r" = go ] && r=go/pkg
   t=$(cb -t -p "$T/$r" | awk -F'\t' '$2=="project"{print $4}')
   [ -z "$t" ] || { echo "FAIL: -p ~/$r offers: $t"; fail=1; }
@@ -104,20 +128,20 @@ for d in .npm-global/lib/node_modules .npm-packages/lib/node_modules .fnm/node-v
     .virtualenvs/x/lib/__pycache__ .var/app/x/node_modules .pixi/envs/x/node_modules .mamba/pkgs/x/__pycache__ \
     .jdks/x/target .fvm/versions/3/.dart_tool .kiro/extensions/x/node_modules .trae/extensions/x/node_modules \
     .positron/extensions/x/node_modules; do
-  mk "$T/$d"; r=${d%%/*}
+  built "$T/$d"; r=${d%%/*}
   t=$(cb -t -p "$T/$r" | awk -F'\t' '$2=="project"{print $4}')
   [ -z "$t" ] || { echo "FAIL: -p ~/$r offers: $t"; fail=1; }
 done
 for d in n/lib/node_modules opt/anaconda3/pkgs/x/__pycache__ micromamba/envs/x/lib/node_modules \
-    fvm/versions/3/.dart_tool snap/code/x/node_modules; do mk "$T/$d"; done
+    fvm/versions/3/.dart_tool snap/code/x/node_modules; do built "$T/$d"; done
 t=$(cb -t -p "$T" | awk -F'\t' '$2=="project"{print $4}')
 printf '%s\n' "$t" | grep -E "^$T/(n|opt|micromamba|fvm|snap)/" && { echo "FAIL: -p ~ offers tool places above"; fail=1; }
 printf '%s\n' "$t" | grep -qx "$T/src/app/node_modules" || { echo "FAIL: -p ~ no longer offers the project"; fail=1; }
 # A tool dir that is a symlink (dotfiles, or a disk outside ~), or moved by its environment
 # variable, is a tool dir too: by -p ~ or named, nothing inside it is offered or printed.
 mkdir -p "$T/dotfiles" "$P/outside"
-mk "$T/dotfiles/nvm/versions/node/v20/lib/node_modules"; rm -rf "$T/.nvm"; ln -s dotfiles/nvm "$T/.nvm"
-mk "$P/outside/cargo/registry/x/target"; ln -s "$P/outside/cargo" "$T/.cargo-link"
+built "$T/dotfiles/nvm/versions/node/v20/lib/node_modules"; rm -rf "$T/.nvm"; ln -s dotfiles/nvm "$T/.nvm"
+built "$P/outside/cargo/registry/x/target"; ln -s "$P/outside/cargo" "$T/.cargo-link"
 rm -rf "$T/.cargo"; ln -s "$P/outside/cargo" "$T/.cargo"
 for root in "$T" "$T/.nvm" "$T/.cargo"; do
   t=$(cb -t -p "$root" | awk -F'\t' '$2=="project"{print $4}')
@@ -126,8 +150,8 @@ for root in "$T" "$T/.nvm" "$T/.cargo"; do
   printf '%s\n' "$rep" | grep -E -- "-> rm -rf .*(\.nvm|\.cargo|dotfiles/nvm|outside/cargo)/" && { echo "FAIL: symlinked tool dir printed (-p $root)"; fail=1; }
 done
 rm "$T/.cargo-link"
-mk "$T/dev/pkg/mod/x@v1/web/node_modules"; mk "$T/dev2/pkg/mod/y@v1/node_modules"; mk "$T/nodes/versions/node/v18/lib/node_modules"
-mk "$T/rust/registry/src/x/target"
+built "$T/dev/pkg/mod/x@v1/web/node_modules"; built "$T/dev2/pkg/mod/y@v1/node_modules"
+built "$T/nodes/versions/node/v18/lib/node_modules"; built "$T/rust/registry/src/x/target"
 # N_PREFIX=~ (n installs into ~/bin and ~/lib) must not hide every project.
 t=$(cd "$T" && GOPATH="$T/dev:$T/dev2" NVM_DIR=$T/nodes CARGO_HOME=$T/rust N_PREFIX=$T HOME=$T CB_OS=linux PATH=$ND:/usr/bin:/bin \
   "$CB" -t -p "$T" 2>/dev/null | awk -F'\t' '$2=="project"{print $4}')
@@ -137,6 +161,7 @@ printf '%s\n' "$t" | grep -qx "$T/src/app/node_modules" || { echo "FAIL: variabl
 # lib/node_modules marks an install; emsdk is a tool dir.
 mk "$T/n2/lib/node_modules"; mkdir -p "$T/n2/bin"; : > "$T/n2/bin/node"
 mkdir -p "$T/emsdk/.git"; mk "$T/emsdk/node/22.16.0_64bit/lib/node_modules"; mk "$T/emsdk/upstream/emscripten/node_modules"
+echo '{}' > "$T/emsdk/upstream/emscripten/package.json"   # as in emsdk: only being a tool dir keeps it out
 t=$(cb -t -p "$T" | awk -F'\t' '$2=="project"{print $4}')
 printf '%s\n' "$t" | grep -E "^$T/(n2|emsdk)/" && { echo "FAIL: an installed Node's packages are offered"; fail=1; }
 # npm's prefix set in .npmrc (no bin/node, no variable): lib/node_modules without lib/package.json
@@ -149,6 +174,12 @@ echo '{}' > "$T/tools/emsdk/upstream/emscripten/package.json"
 t=$(cb -t -p "$T" | awk -F'\t' '$2=="project"{print $4}')
 printf '%s\n' "$t" | grep -E "^$T/(npm-global|tools)/" && { echo "FAIL: an npm prefix or emsdk is offered"; fail=1; }
 printf '%s\n' "$t" | grep -qx "$T/w/p2/lib/node_modules" || { echo "FAIL: a project's lib/node_modules is hidden"; fail=1; }
+# A root inside an npm prefix: a global package's own node_modules, next to its package.json,
+# passes as a build output; the prefix above it keeps it out.
+mk "$T/npm-global/lib/node_modules/tsc/node_modules"; echo '{}' > "$T/npm-global/lib/node_modules/tsc/package.json"
+mk "$T/n2/lib/node_modules/corepack/node_modules"; echo '{}' > "$T/n2/lib/node_modules/corepack/package.json"
+t=$(cb -t -p "$T/npm-global/lib/node_modules/tsc" -p "$T/n2/lib/node_modules/corepack" | awk -F'\t' '$2=="project"{print $4}')
+[ -z "$t" ] || { echo "FAIL: a package inside an npm prefix is offered: $t"; fail=1; }
 # Naming a tool dir says why nothing is listed.
 rep=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$T/.gradle" -p "$T/src" 2>&1)
 printf '%s\n' "$rep" | grep -q "(skipped: ~/.gradle is a tool dir: installed tools are not offered)" ||
@@ -171,7 +202,7 @@ got=$(cd "$T" && HOME=$T bash --norc -c "printf '%s\n' $args" 2>&1)
 tsv=$(cd "$T" && HOME=$T XDG_CACHE_HOME=$X CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -m 1)
 printf '%s\n' "$tsv" | awk -F'\t' -v t="$X/Homebrew" '$3=="delete" && $4==t' | grep -q . || { echo "FAIL: no delete record for the Homebrew cache"; fail=1; }
 # A home dir whose name has glob characters is matched literally.
-G="$T/h[1]*"; mk "$G/.gradle/wrapper/dists/gradle-7.0"; mk "$G/src/app/node_modules"
+G="$T/h[1]*"; mk "$G/.gradle/wrapper/dists/gradle-7.0"; built "$G/src/app/node_modules"; : > "$G/build.gradle"
 targets=$(cd "$G" && HOME=$G CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -p "$G" 2>/dev/null | awk -F'\t' '$2=="project"{print $4}')
 printf '%s\n' "$targets" | grep -qxF -- "$G/src/app/node_modules" || { echo "FAIL: glob home: project not offered"; fail=1; }
 printf '%s\n' "$targets" | grep -qxF -- "$G/.gradle" && { echo "FAIL: glob home: ~/.gradle offered"; fail=1; }

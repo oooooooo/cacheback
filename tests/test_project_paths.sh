@@ -15,6 +15,8 @@ b/node_modules" "$T/src/c /node_modules"
 head -c 300000 /dev/zero > "$T/src/a
 b/node_modules/x"
 head -c 300000 /dev/zero > "$T/src/c /node_modules/x"
+echo '{}' > "$T/src/a
+b/package.json"; echo '{}' > "$T/src/c /package.json"
 fail=0
 err=$(cd "$T" && HOME=$T CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -p "$T/src" 2>&1 >/dev/null)
 tsv=$(cd "$T" && HOME=$T CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -p "$T/src" 2>/dev/null | awk -F'\t' '$2=="project"')

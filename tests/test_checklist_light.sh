@@ -16,6 +16,7 @@ T=$(mktemp -d) || exit 1; trap 'rm -rf "$T"' EXIT
 fail=0
 for i in $(seq 1 40); do
   mkdir -p "$T/src/p$i/node_modules"; head -c $((i * 30000)) /dev/urandom > "$T/src/p$i/node_modules/a"
+  echo "{}" > "$T/src/p$i/package.json"
 done
 mkdir -p "$T/bin"
 for t in awk stty; do # the real tool's path differs between macOS and Linux
@@ -33,6 +34,7 @@ hs() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if 
 K=(); ALL=0; for i in $(seq 11 40); do K[i]=$(du -sk "$T/src/p$i/node_modules" | cut -f1); ALL=$((ALL + K[i])); done
 H30=$(hs $ALL); H29=$(hs $((ALL - K[38]))); H40=$(hs "${K[40]}")
 col() { printf '%7s' "$(hs "$1")"; }   # the size column
+D="[0-9]{4}-[0-9]{2}-[0-9]{2}  "   # the date column: each package.json dates its project
 run "" > /dev/null; a0=$(n awk); s0=$(n stty)
 moves=$(printf 'j%.0s' $(seq 1 28))'\033[B\033[B'$(printf 'k%.0s' $(seq 1 27))'\033[A'
 # 30 moves down from 1/30 wrap back to 1/30, the 28 moves up wrap at the first k: 3/30.
@@ -48,8 +50,8 @@ out=$(run "$(printf 'j%.0s' $(seq 1 29))$(printf ' %.0s' $(seq 1 5))kkka"); a2=$
 last=${out##*cacheback  }
 chk() { printf '%s\n' "$last" | grep -Eq -- "$1" || { echo "FAIL: last frame lacks: $1"; fail=1; }; }
 chk "^30 selected, $H30   \\(27/30\\)"
-chk "^  \\[x\\] $(col "${K[31]}")  \\[project\\] ~/src/p31/node_modules - then npm/pnpm/yarn install"
-chk "^> \\[x\\] $(col "${K[14]}")  \\[project\\] ~/src/p14/node_modules "
+chk "^  \\[x\\] $(col "${K[31]}")  \\[project\\] $D~/src/p31/node_modules - then npm/pnpm/"   # the date column cuts the rest
+chk "^> \\[x\\] $(col "${K[14]}")  \\[project\\] $D~/src/p14/node_modules "
 # The cursor wraps: up or k on the first row goes to the last one (p11, scrolled into view), down
 # or j on the last row goes back to the first (p40).
 frames() { printf '%s\n' "$1" | grep -o 'cacheback  [0-9]* selected, [^ ]*   ([0-9]*/30)' | sed 's/.*(//; s/)$//' | uniq | paste -sd' ' -; }
@@ -57,7 +59,7 @@ for keys in 'k' '\033[A'; do
   out=$(run "$keys")
   [ "$(frames "$out")" = "1/30 30/30" ] || { echo "FAIL: $keys on the first row: $(frames "$out")"; fail=1; }
   last=${out##*cacheback  }
-  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[11]}")  \\[project\\] ~/src/p11/node_modules " ||
+  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[11]}")  \\[project\\] $D~/src/p11/node_modules " ||
     { echo "FAIL: $keys on the first row: the last row p11 is not under the cursor"; fail=1; }
   # The window scrolled to the end: the 21 rows p31..p11, no p32.
   printf '%s\n' "$last" | grep -q 'p31/node_modules' && ! printf '%s\n' "$last" | grep -q 'p32/node_modules' ||
@@ -67,7 +69,7 @@ for keys in 'j' '\033[B'; do
   out=$(run "k$keys")
   [ "$(frames "$out")" = "1/30 30/30 1/30" ] || { echo "FAIL: $keys on the last row: $(frames "$out")"; fail=1; }
   last=${out##*cacheback  }
-  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[40]}")  \\[project\\] ~/src/p40/node_modules " ||
+  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[40]}")  \\[project\\] $D~/src/p40/node_modules " ||
     { echo "FAIL: $keys on the last row: the first row p40 is not under the cursor"; fail=1; }
   printf '%s\n' "$last" | grep -q 'p20/node_modules' && ! printf '%s\n' "$last" | grep -q 'p19/node_modules' ||
     { echo "FAIL: $keys on the last row: the window does not show p40..p20"; fail=1; }
@@ -82,6 +84,7 @@ conf=${out##*About to run}; conf=${conf%%Delete 1 item*}
   { echo "FAIL: the confirmation does not list p11 alone:"; printf '%s\n' "$conf"; fail=1; }
 # One row: every move stays on it, space selects it.
 O=$(mktemp -d) || exit 1; mkdir -p "$O/src/p/node_modules"; head -c 300000 /dev/urandom > "$O/src/p/node_modules/a"
+echo "{}" > "$O/src/p/package.json"
 out=$(printf 'y\nkj\033[A\033[B q' | (cd "$O" && CB_ASSUME_TTY=1 HOME=$O CB_OS=linux NO_COLOR=1 TERM=xterm \
   PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$O/src" 2>&1)); rm -rf "$O"
 hdrs=$(printf '%s\n' "$out" | grep -o 'cacheback  [0-9]* selected, [^ ]*   ([0-9]*/1)' | sed 's/ selected.*(/ /; s/)$//' | uniq | paste -sd' ' -)
