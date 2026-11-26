@@ -5,7 +5,8 @@ the ones you pick and confirm.
 
 <!-- markdownlint-disable MD013 -->
 ```sh
-mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/oooooooo/cacheback/main/cacheback -o ~/.local/bin/cacheback && chmod +x ~/.local/bin/cacheback
+mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/oooooooo/cacheback/main/cacheback \
+  -o ~/.local/bin/cacheback && chmod +x ~/.local/bin/cacheback
 cacheback
 ```
 <!-- markdownlint-enable MD013 -->
@@ -19,19 +20,33 @@ terminal.
 
 <!-- markdownlint-disable MD013 -->
 ```text
+$ cacheback -p ~/src
 === Known caches (>= 100 MB) ===
-    2.4G  ~/.local/share/pnpm                                     -> pnpm store prune
-    1.5G  ~/Library/Caches/ms-playwright                          -> rm -rf ~/Library/Caches/ms-playwright (if unused)
-    1.2G  ~/.nvm/versions                                         -> nvm ls; nvm uninstall <version>
-  Total (approx.): 21.3G
+    820M  ~/Library/pnpm/store                                    -> pnpm store prune
+    750M  ~/Library/Caches                                        -> quit the app, then delete its folder (regenerated)
+    610M  ~/Library/Caches/ms-playwright                          -> rm -rf ~/Library/Caches/ms-playwright (if unused)
+    450M  ~/Library/Developer/Xcode/DerivedData                   -> rm -rf ~/Library/Developer/Xcode/DerivedData
+    230M  ~/.npm/_cacache                                         -> npm cache clean --force
+    180M  ~/.nvm/versions                                         -> nvm ls; nvm uninstall <version>
+    140M  ~/Library/Caches/Homebrew                               -> rm -rf ~/Library/Caches/Homebrew
+  Total (approx.): 2.4G
 
+=== Regenerable build outputs in project trees (top 30) ===
+    260M  ~/src/shop/node_modules, modified 2024-03-03            -> rm -rf ~/src/shop/node_modules  (then npm/pnpm/yarn install)
+    120M  ~/src/api/.venv, modified 2025-11-05                    -> rm -rf ~/src/api/.venv  (then uv sync / python -m venv)
+
+7 item(s) can be deleted from here; the others need the commands above.
 Delete some of these now? [y/N] y
 
-cacheback  2 selected, 3.9G   (2/48)   sorted by size
+cacheback  2 selected, 1.2G   (4/7)   sorted by size
 space select  a all/none  s sort  l tree  y delete  q quit  up/down j/k move
-  [x]    2.4G  [cache]               ~/.local/share/pnpm - pnpm store / global: pnpm store prune
-> [x]    1.5G  [cache]               ~/Library/Caches/ms-playwright - Playwright browsers
-  [ ]    780M  [project] 2024-03-03  ~/src/old/node_modules - then npm/pnpm/yarn install
+  [x]    820M  [cache]               ~/Library/pnpm/store - pnpm store: pnpm...
+  [ ]    610M  [cache]               ~/Library/Caches/ms-playwright - Playwr...
+  [x]    450M  [cache]               ~/Library/Developer/Xcode/DerivedData -...
+> [ ]    260M  [project] 2024-03-03  ~/src/shop/node_modules - then npm/pnpm...
+  [ ]    230M  [cache]               ~/.npm/_cacache - npm cache: npm cache ...
+  [ ]    140M  [cache]               ~/Library/Caches/Homebrew - Homebrew cache
+  [ ]    120M  [project] 2025-11-05  ~/src/api/.venv - then uv sync / python...
 ```
 <!-- markdownlint-enable MD013 -->
 
