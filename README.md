@@ -3,11 +3,17 @@
 Finds caches you can delete on **macOS** and **Linux / WSL**, and deletes only
 the ones you pick and confirm.
 
+<!-- markdownlint-disable MD013 -->
 ```sh
-git clone https://github.com/oooooooo/cacheback.git
-cd cacheback
-./cacheback
+mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/oooooooo/cacheback/main/cacheback -o ~/.local/bin/cacheback && chmod +x ~/.local/bin/cacheback
+cacheback
 ```
+<!-- markdownlint-enable MD013 -->
+
+If the shell says `cacheback: command not found`, `~/.local/bin` is not in
+your `PATH` (the default on macOS): run
+`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc` and open a new
+terminal.
 
 ## What you see
 
