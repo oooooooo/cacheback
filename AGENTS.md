@@ -283,6 +283,7 @@ tests/run.sh                    # all tests/test_*.sh (sandbox HOME, stubs)
 CB_OS=linux ./cacheback -q      # Linux branch smoke test
 ./cacheback -q -p ~/work        # project scan
 tests/macos_check.sh            # Mac: bash -n, tests, real report
+tests/p_review.sh ~/src         # -p rows git tracks, and what the last change moved
 ```
 
 Tests build a throwaway `HOME` with `mktemp -d` and replace tools (`npm`,

@@ -6,7 +6,8 @@
 #   3. every test (tests/run.sh) with PATH cut to /usr/bin:/bin, so /bin/bash 3.2 and the BSD
 #      tools run even when Homebrew's bash or GNU coreutils come first in your PATH
 #   4. an APFS clone in a throwaway HOME: what -p reports for it
-#   5. the real report of your home (-n and -t: neither asks to delete, so nothing is deleted)
+#   5. the real report of your home (-n and -t: neither asks to delete, so nothing is deleted),
+#      and tests/p_review.sh on ~/src, ~/work and ~/ghq
 #   6. optional, by hand: the checklist in a throwaway HOME, to see keys and drawing in your
 #      terminal (docker there always fails, so no image is touched even if you press y)
 # Usage: tests/macos_check.sh            (from the repo; about a minute plus the real scan)
@@ -103,11 +104,24 @@ if command -v docker >/dev/null; then
   start=$(date +%s); "$CB" -n -q | sed -n '/=== Docker/,$p'; rc=${PIPESTATUS[0]}
   res "$([ $rc -eq 0 ] && echo PASS || echo FAIL)" "cacheback -n -q with your PATH ($(bash -c 'echo $BASH_VERSION')), Docker rows above: $(( $(date +%s) - start )) s"
 fi
+roots=()
 for p in "$HOME/src" "$HOME/work" "$HOME/ghq"; do
     [ -d "$p" ] || continue
+    roots+=("$p")
     start=$(date +%s); "${SYS[@]}" "$CB" -n -q -m 100000 -p "$p" | sed -n '/=== Regenerable build outputs/,$p'; rc=${PIPESTATUS[0]}
     res "$([ $rc -eq 0 ] && echo PASS || echo FAIL)" "cacheback -n -q -p ~/${p##*/}: $(( $(date +%s) - start )) s"
 done
+# What -p offers that git tracks, and what the last change to cacheback dropped or added.
+if [ ${#roots[@]} -gt 0 ]; then
+  echo "-- -p rows to review (tests/p_review.sh):"
+  "${SYS[@]}" tests/p_review.sh "${roots[@]}"; rc=$?
+  case $rc in
+    0) res PASS "-p offers no dir that git tracks (INFO lines above: rows the last change dropped or added)" ;;
+    1) res FAIL "-p offers a dir that git tracks: see the FAIL lines above" ;;
+    3) res INFO "-p rows not reviewed: git not found" ;;
+    *) res FAIL "tests/p_review.sh exit $rc: see the ERROR lines above" ;;
+  esac
+fi
 
 sec "6. The checklist in your terminal (throwaway HOME, by hand)"
 if [ $TTY -eq 0 ]; then echo "stdin or stdout is not a terminal: skipped"
