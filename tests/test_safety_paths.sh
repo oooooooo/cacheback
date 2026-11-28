@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088,SC2016,SC2034,SC2329  # "~/..." is literal output; checks read variables inside eval.
-# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
-unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
-ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
-# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
-unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
-  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
-  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
+. "$(dirname "$0")/lib/env.sh" || exit 1
 # Deleting stays inside the real home dir and never reaches data that cannot be regenerated:
 # - an unusable HOME (unset, empty, relative, missing, /, a link to /, control characters or
 #   "|") stops cacheback with a one-line "cacheback: HOME ..." error on stderr, in every mode;
@@ -17,8 +11,6 @@ unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTU
 # - "Other items" deletes exactly the dir it measured (trailing blanks, hidden names);
 # - Local History of Android Studio and Corepack's package managers are never "Other items".
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
-unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
-  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY
 fail=0
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
 mk() { mkdir -p "$1"; head -c "${2:-1100000}" /dev/zero > "$1/a"; }

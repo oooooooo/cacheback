@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # checks are eval strings.
-# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
-unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
-ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
-unset XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
+. "$(dirname "$0")/lib/env.sh" || exit 1
 # A machine without a command cacheback needs (a minimal container without find or awk): it
 # says which ones to install, in one line on stderr, and stops before scanning (exit 1), so no
 # half report, no records and no prompt. -h works the same way.

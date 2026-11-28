@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034  # checks are eval strings.
-# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
-unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
-ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
-unset XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
+. "$(dirname "$0")/lib/env.sh" || exit 1
 # A mistake on the command line or in the environment stops cacheback before it scans, with one
 # line on stderr that says what is wrong and the raw error ("cacheback: what: details"); a
 # usage mistake adds "Try 'cacheback -h'." and exits 2, anything else exits 1. Nothing goes to

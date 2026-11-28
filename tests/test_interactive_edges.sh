@@ -1,17 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # stub scripts are written with literal $ variables.
-# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
-unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
-ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
-# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
-unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
-  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
-  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
+. "$(dirname "$0")/lib/env.sh" || exit 1
 # Edge cases of the delete flow: scan tools (docker) never read the user's keys, "Other items" records
 # stop at the 15 rows shown even when SIGPIPE is ignored, and Ctrl-C while deleting says so.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
-unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
-  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY
 fail=0
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/.npm/_npx"; head -c 3000000 /dev/zero > "$T/.npm/_npx/a"

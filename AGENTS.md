@@ -295,11 +295,15 @@ tests/p_review.sh ~/src         # -p rows git tracks, and what the last change m
 
 Tests build a throwaway `HOME` with `mktemp -d` and replace tools (`npm`,
 `docker`, ...) with stubs that print their arguments, so printed and `-t`
-commands are checked by running them. Every test file unsets
-`DOCKER_CONTEXT` and points `DOCKER_HOST` and `DOCKER_CONFIG` at nonexistent
-paths: a test that selects all items without a
-docker stub would otherwise remove the machine's real images (this happened
-twice while the Docker listing was developed). Never pipe `y` into a manual
+commands are checked by running them. Every test file starts with
+`. "$(dirname "$0")/lib/env.sh" || exit 1`, and `tests/run.sh` refuses one
+that does not: `tests/lib/env.sh` unsets `DOCKER_CONTEXT`, points
+`DOCKER_HOST` and `DOCKER_CONFIG` at nonexistent paths, sets `ND` (a docker
+that always fails) and unsets the developer's tool variables. A test that
+selects all items without a docker stub would otherwise remove the machine's
+real images (this happened twice while the Docker listing was developed).
+A test that cannot run here (a tool it needs is missing) exits 77, and
+`tests/run.sh` shows it as `skip`, not `ok`. Never pipe `y` into a manual
 run whose `PATH` reaches real tools. `tests/test_no_old_versions.sh` keeps
 installed versions out of the report, the records and the checklist;
 `tests/test_tool_dirs_safe.sh` covers `-p ~` and a cache dir with a space.

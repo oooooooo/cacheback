@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034,SC2015,SC2329  # checks are eval strings that read the variables.
-# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
-unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
-ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
-unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
-  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
-  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
+. "$(dirname "$0")/lib/env.sh" || exit 1
 # tests/p_review.sh, run on someone's project trees, says what -p offers that it should not and
 # what changed since the version before the last change to cacheback: a row whose dir git
 # tracks fails (exit 1); rows that version did not offer, or offered and this one does not, are
@@ -16,9 +11,9 @@ R=$(cd "$(dirname "$0")/.." && pwd); PR=$R/tests/p_review.sh
 fail=0
 CASE=""
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
-command -v git >/dev/null || { echo "git not found: skipped"; echo PASS; exit 0; }
+command -v git >/dev/null || { echo "git not found"; exit 77; }
 # c3f97cc offered by name only; the cases below need that difference.
-git -C "$R" cat-file -e c3f97cc:cacheback 2>/dev/null || { echo "no c3f97cc in this clone: skipped"; echo PASS; exit 0; }
+git -C "$R" cat-file -e c3f97cc:cacheback 2>/dev/null || { echo "no commit c3f97cc in this clone (shallow?)"; exit 77; }
 T=$(mktemp -d) || exit 1; trap 'rm -rf "$T"' EXIT
 mk() { mkdir -p "$1"; head -c "${2:-300000}" /dev/urandom > "$1/a"; }
 H=$T/home; S=$H/src

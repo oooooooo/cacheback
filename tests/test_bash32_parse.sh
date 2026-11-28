@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # the samples are literal bash source.
+. "$(dirname "$0")/lib/env.sh" || exit 1
 # macOS runs cacheback with /bin/bash 3.2, which finds the end of a $( ) by counting parentheses
 # and quotes: a case pattern's ")" inside it, or an apostrophe in a here-document inside it,
 # ends it in the wrong place, and the whole script fails to parse ("syntax error near
@@ -15,7 +16,7 @@ case $(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null) in
   3)
     /bin/bash -n "$CB" || { echo "FAIL: /bin/bash 3.2 cannot parse $CB"; fail=1; } ;;
   *)
-    command -v python3 >/dev/null || { echo "python3 not found: bash 3.2 parsing not checked"; echo PASS; exit 0; }
+    command -v python3 >/dev/null || { echo "python3 not found: bash 3.2 parsing not checked"; exit 77; }
     # The check finds what bash 3.2 fails on (without these it could pass on anything).
     printf 'x=$(printf "%%s\\n" a | while read -r v; do\n  case $v in a|b) echo y ;; esac\ndone)\n' > "$T/case.sh"
     printf "L=\$(cat <<EOF\nCorepack's cache\nEOF\n)\necho \"\$L\"\n" > "$T/heredoc.sh"

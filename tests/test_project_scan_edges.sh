@@ -1,19 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088,SC2016,SC2329,SC2034  # "~/..." is literal output; checks are eval strings that read the variables.
-# Tests that miss a docker stub must not reach the real engine (select-all would remove images).
-unset DOCKER_CONTEXT; export DOCKER_HOST=unix:///nonexistent/cacheback-tests.sock DOCKER_CONFIG=/nonexistent/cacheback-tests
-ND=$(cd "$(dirname "$0")" && pwd)/nodocker   # a docker that always fails, on every PATH below
-# The developer's tool variables move tool dirs (cacheback hides those): not into the tests.
-unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTUP_HOME PYENV_ROOT \
-  RBENV_ROOT ASDF_DATA_DIR SDKMAN_DIR GRADLE_USER_HOME GOMODCACHE PIPX_HOME POETRY_HOME \
-  MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
+. "$(dirname "$0")/lib/env.sh" || exit 1
 # Project scan (-p) edge cases: the date belongs to the whole project, not to the folder above a
 # nested build output or to folder times; each dir is listed once however the roots overlap or
 # are spelled; links shared between listed dirs are told apart from links to a store; roots
 # that are symlinks or missing; a du without -l (macOS 11) and BSD stat behind a shell function.
 CB=${1:-$(cd "$(dirname "$0")/.." && pwd)/cacheback}
-unset RUSTUP_HOME PYENV_ROOT PYENV_VERSION RBENV_ROOT FNM_DIR ASDF_DATA_DIR SDKMAN_DIR \
-  GRADLE_USER_HOME ANDROID_HOME ANDROID_SDK_ROOT XDG_CACHE_HOME CB_ASSUME_TTY BASH_ENV
 E=$'\033'   # sed's \x1b is GNU only
 fail=0
 check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
