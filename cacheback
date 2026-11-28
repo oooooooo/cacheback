@@ -9,7 +9,7 @@
 #                               (-p can be given more than once)
 #   cacheback -q                quick: skip the "largest directories" scan
 #
-# Colors are used when stdout is a terminal; set NO_COLOR=1 to disable them.
+# Colors only on a terminal (not with TERM=dumb); NO_COLOR=1 turns them off.
 
 # bash 5.2 would turn "&" in ${var//pat/$rep} into the match and drop backslashes from $rep,
 # corrupting quoted paths in hints. Older bash lacks the option; ignore the error there.
@@ -76,8 +76,11 @@ phys() {
   case $d in ''|*[[:cntrl:]]*) return 1 ;; esac
   printf '%s\n' "$d"
 }
+# Lowercase for names that ignore case (macOS). Byte by byte, ASCII only: in a UTF-8 locale the
+# Mac's tr stops at a byte that is not UTF-8 (an SMB or exFAT name, a variable's value).
+lower() { printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
 # Every delete is checked against $H: an empty or relative HOME would make that check pass
-# for any path. cd + pwd also drops a trailing slash and "//".
+# for any path. cd + pwd also drops a trailing slash and an inner "//" (a leading "//" stays).
 case ${HOME:-} in /*) ;; *) die "HOME is not an absolute path: '${HOME:-}'" ;; esac
 # "|" would split the target lists built from $H.
 case $HOME in *[[:cntrl:]]*|*'|'*) die "HOME contains a control character or |: '$HOME'" ;; esac
@@ -90,6 +93,8 @@ HP=$(phys "$H") || die "HOME's physical path cannot be read or holds a control c
 # "//" is the root dir too (pwd keeps it).
 case $H in *[!/]*) ;; *) die "HOME is the root directory: '$HOME'" ;; esac
 case $HP in *[!/]*) ;; *) die "HOME is the root directory: '$HOME'" ;; esac
+# HP as compared with other physical paths: lowercase on macOS, where names ignore case.
+HPC=$HP; [ "$OS" = mac ] && HPC=$(lower "$HP")
 inside_home() { # dir: true when it resolves inside the physical home dir (or is it)
   local d; d=$(phys "$1") || return 1
   case $d/ in "$HP"/*) ;; *) return 1 ;; esac
@@ -100,7 +105,7 @@ AS="$L/Application Support"
 # $HOME: not $HOME itself (~/Documents would be offered), not in ~/Library other than
 # ~/Library/Caches (iCloud Drive, Messages), not elsewhere, also through a symlink.
 # "|" would split the target lists; a relative value is invalid per the XDG spec.
-C=$H/.cache; XDG_NOTE=""
+C=$H/.cache; XDG_NOTE=""; C_IS_LC=0
 if [ -n "${XDG_CACHE_HOME:-}" ]; then
   x=""
   # phys refuses control characters; "|" is checked on the resolved path, as a link may add it.
@@ -109,6 +114,7 @@ if [ -n "${XDG_CACHE_HOME:-}" ]; then
   LP=$(phys "$L") || LP=$HP/Library
   case $x in "$LP/Caches"|"$LP/Caches/"*) ;; "$LP"|"$LP/"*) x="" ;; esac
   # Built on $H, so paths display as ~/...
+  [ "$x" = "$LP/Caches" ] && C_IS_LC=1   # the same dir as ~/Library/Caches: listed once
   if [ -n "$x" ]; then C=$H/${x#"$HP"/}
   else XDG_NOTE="XDG_CACHE_HOME (${XDG_CACHE_HOME//[[:cntrl:]]/?}) is ignored: not an existing dir inside your home outside ~/Library (except ~/Library/Caches); using ~/.cache."
   fi
@@ -146,8 +152,8 @@ hsize() {
   if [ "$1" -ge 1048576 ]; then c=$C_RED; elif [ "$1" -ge 102400 ]; then c=$C_YEL; fi
   printf '%s%s%s' "$c" "$s" "$C_RST"
 }
-cmd() { printf '%s%s%s' "$C_CYN" "$1" "$C_RST"; }        # suggested command
-hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }      # section header
+cmd() { printf '%s%s%s' "$C_CYN" "$1" "$C_RST"; }
+hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }
 # One item: SIZE  TEXT -> CMD  (NOTE), with the same columns in every section.
 # CMD is colored as a runnable command, so anything else goes into NOTE.
 row() { # kb text [cmd] [note]
@@ -165,7 +171,7 @@ row() { # kb text [cmd] [note]
 # back after the report. Otherwise fd 3 is /dev/null and nothing is written anywhere.
 # CB_ASSUME_TTY=1 lets tests pipe keystrokes in; deleting still needs y, a selection and y.
 is_terminal() { [ "${CB_ASSUME_TTY:-}" = 1 ] || { [ -t 0 ] && [ -t 1 ]; }; }
-ASK=0; REC=""; UI_ON=0; STAGE=scan; STTY_SAVED=""; ok=0
+ASK=0; REC=""; NO_TMP=""; UI_ON=0; STAGE=scan; STTY_SAVED=""; ok=0
 cleanup() {
   [ "$UI_ON" -eq 1 ] && leave_ui
   # bash 3.2 can leave the terminal in -echo -icanon when a trap exits during read -s.
@@ -179,7 +185,13 @@ cleanup() {
 if [ "$TSV" -eq 1 ]; then
   exec 3>&1 >/dev/null; C_RED=; C_YEL=; C_GRN=; C_CYN=; C_BLD=; C_DIM=; C_RST=
 elif [ "$NOPROMPT" -eq 0 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ] && is_terminal &&
-     REC=$(mktemp "${TMPDIR:-/tmp}/cacheback.XXXXXX"); then
+     ! REC=$(mktemp "${TMPDIR:-/tmp}/cacheback.XXXXXX" 2>/dev/null); then
+  # The checklist needs the temp file. mktemp is run again for its own message (no such dir,
+  # read-only, disk full), which the report shows instead of the prompt.
+  REC=""; exec 3>/dev/null
+  if NO_TMP=$(mktemp "${TMPDIR:-/tmp}/cacheback.XXXXXX" 2>&1); then rm -f -- "$NO_TMP"; NO_TMP="it failed once, then worked"; fi
+  NO_TMP=${NO_TMP%%$'\n'*}
+elif [ "$NOPROMPT" -eq 0 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ] && is_terminal; then
   ASK=1
   # Traps on signals make sure the EXIT trap (temp file, leaving the checklist screen) runs.
   trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
@@ -347,7 +359,11 @@ $H/snap|Snap user data|remove unused snaps
 EOF
 )
 
-if [ "$OS" = mac ]; then
+if [ "$OS" = mac ] && [ "$C_IS_LC" -eq 1 ]; then
+  # Its entries come twice (as $C/... and ~/Library/Caches/...): the macOS ones first, the loop
+  # below takes each path once.
+  TARGETS="$MAC"$'\n'"$COMMON";   BREAKDOWN=("$L/Caches")
+elif [ "$OS" = mac ]; then
   TARGETS="$COMMON"$'\n'"$MAC";   BREAKDOWN=("$L/Caches" "$C")
 else
   TARGETS="$COMMON"$'\n'"$LINUX"; BREAKDOWN=("$C")
@@ -369,8 +385,10 @@ read -r du_used du_free du_cap <<< "$(dfk)"
 echo
 hdr "=== Known caches (>= ${MIN_MB} MB) ==="
 TOTAL=0
-RES=""; LISTED=""
+RES=""; LISTED=""; SEEN=$'\n'
 while IFS='|' read -r p desc how; do
+  case $SEEN in *$'\n'"$p"$'\n'*) continue ;; esac
+  SEEN+="$p"$'\n'
   # Known dirs are never Other items: one below the threshold here, or created while scanning,
   # may be there when Other items are measured.
   [ -n "$p" ] && LISTED+=$(short "$p")$'\n'
@@ -388,7 +406,7 @@ done <<< "$TARGETS"
 printf "%s" "$RES" | LC_ALL=C sort -t'|' -k1,1nr | while IFS='|' read -r kb p desc how note; do
   row "$kb" "$p" "$how" "$note"
 done
-echo "  ${C_BLD}Total (approx.):${C_RST} $(hsize $TOTAL 0)"
+echo "  ${C_BLD}Total of these rows (approx.):${C_RST} $(hsize $TOTAL 0)"
 
 # Children known above are skipped; the rest are caches with no entry yet.
 for d in "${BREAKDOWN[@]}"; do
@@ -574,9 +592,6 @@ toolpaths() { # -> TOOLP: the tool dirs by physical path, also where a symlink (
     TOOLP+=("$x")
   done <<< "$list"
 }
-# Lowercase for names that ignore case (macOS). Byte by byte, ASCII only: in a UTF-8 locale the
-# Mac's tr stops at a byte that is not UTF-8 (an SMB or exFAT name, a variable's value).
-lower() { printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
 intool() { # physical path: true if it is a tool dir of ~ or inside one (TOOLP: their paths)
   local t x=$1
   [ "$OS" = mac ] && x=$(lower "$x")
@@ -699,17 +714,15 @@ pick_dirs() { # "bound<TAB>dir" lines, largest bound first -> "freed<TAB>shared<
     [ "$dup" -eq 0 ] || continue
     seen+="$pp"$'\n'
     intool "$pp" && continue
-    # An npm prefix (n, a Node build, .npmrc's prefix): lib/node_modules with no package.json in
-    # lib/ holds globally installed packages. A project's node_modules sits next to its package.json.
-    case $pp in */lib/node_modules) [ -e "${pp%/node_modules}/package.json" ] || continue ;; esac
-    # Inside an emsdk checkout (emsdk.py at its top), wherever it is: emcc needs its node_modules.
-    a=$pp; dup=0
+    # (npm prefixes, where lib/node_modules holds global installs, are left out by outputs.)
+    # Inside an emsdk checkout (emsdk.py at its top), up to ~: emcc needs its node_modules.
+    a=$pp; inemsdk=0
     while :; do
-      [ -e "$a/emsdk.py" ] && { dup=1; break; }
-      case $a in "$HP"|/*/*) ;; *) break ;; esac
-      [ "$a" = "$HP" ] && break; a=${a%/*}
+      [ -e "$a/emsdk.py" ] && { inemsdk=1; break; }
+      [ "$a" = "$HP" ] && break
+      case $a in /*/*) a=${a%/*} ;; *) break ;; esac
     done
-    [ "$dup" -eq 0 ] || continue
+    [ "$inemsdk" -eq 0 ] || continue
     case $pp in "$HP"/*) p=$H/${pp#"$HP"/} ;; esac
     kb=$(sizekb "$p"); case $kb in ''|*[!0-9]*) continue ;; esac
     # Freed by deleting this dir alone: files with links outside it stay.
@@ -752,18 +765,28 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   hdr "=== Regenerable build outputs in project trees (top 30) ==="
   # Roots in their logical absolute form (pwd without -P keeps symlinks, so results stay under
   # $HOME) and physical form (RPHYS, lowercase on macOS like HPC: names there ignore case).
-  ROOTS=(); RPHYS=(); HPC=$HP; [ "$OS" = mac ] && HPC=$(lower "$HP")
+  # A root that is not scanned is noted in the report; with -t (no report) on stderr, so a script
+  # sees why a root gave no records.
+  rootnote() { # "report note" "stderr note"
+    if [ "$TSV" -eq 1 ]; then printf 'cacheback: %s\n' "${2//[[:cntrl:]]/?}" >&2; else echo "  ($1)"; fi
+  }
+  ROOTS=(); RPHYS=()
   toolpaths
   for root in "${PROJECT_DIRS[@]}"; do
     root=${root/#\~/$H}
-    [ -d "$root" ] || { echo "  (not found: $root)"; continue; }
+    if [ ! -d "$root" ]; then
+      if [ -e "$root" ]; then rootnote "not a directory: $root" "-p $root: not a directory"
+      else rootnote "not found: $root" "-p $root: not found"; fi
+      continue
+    fi
     root=$(CDPATH='' cd -- "$root" && pwd) || continue
     rp=$(phys "$root") || continue
     # pwd keeps a leading //, which no pattern under / matches (-p //home/me pruned nothing).
     while :; do case $root in //*) root=${root#/} ;; *) break ;; esac; done
     while :; do case $rp in //*) rp=${rp#/} ;; *) break ;; esac; done
     [ "$OS" = mac ] && rp=$(lower "$rp")
-    intool "$rp" && { echo "  (skipped: $(short "$root") is a tool dir: installed tools are not offered)"; continue; }
+    intool "$rp" && { rootnote "skipped: $(short "$root") is a tool dir: installed tools are not offered" \
+      "-p $(short "$root"): skipped: a tool dir (installed tools are not offered)"; continue; }
     ROOTS+=("$root"); RPHYS+=("$rp")
   done
   i=0
@@ -832,11 +855,12 @@ fi
 
 echo
 [ -z "$XDG_NOTE" ] || echo "Note: $XDG_NOTE"
-[ "$ASK" -eq 1 ] || echo "Note: nothing was deleted."
+if [ -n "$NO_TMP" ]; then echo "Note: nothing was deleted, and the delete prompt is not shown: mktemp failed: $NO_TMP"
+elif [ "$ASK" -eq 1 ]; then :; else echo "Note: nothing was deleted."; fi
 if [ "$OS" = mac ]; then
   echo "Note: some folders may be unreadable without Full Disk Access for your terminal."
 else
-  echo "Note: sizes under /var may be under-reported unless run with sudo."
+  echo "Note: sizes under /var count only the files your user can read; sudo du -sh <dir> shows all."
 fi
 if [ $WSL -eq 1 ]; then
   cat <<'EOF'
@@ -862,7 +886,8 @@ safe_path() {
 # /elsewhere), including one swapped in after the scan: inside_home checks the physical dir.
 # remove ACTION PATH: from inside the resolved parent (and, for empty, inside the target, which
 # must resolve to the parent's child of that name), so a dir swapped for a symlink after a check
-# is not followed. Exit 4: outside home; 5: an empty target that is a symlink.
+# is not followed. Exit 3: a dir cannot be entered; 4: outside home; 5: an empty target that is
+# a symlink; else rm's status.
 remove() {
   local action=$1 t=$2
   ( CDPATH='' cd -P -- "${t%/*}" 2>/dev/null || exit 3
@@ -878,7 +903,7 @@ remove() {
 }
 freekb() { dfk | awk '{print $2}'; }
 
-# Biggest first, one record per action; paths outside $HOME are never offered.
+# Biggest first, the largest record per action and target; paths outside $HOME are never offered.
 R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); R_DT=(); R_IX=(); N=0
 labeldate() { # level action target label -> the date a row was emitted with; a date in a path or name is not it
   local d
@@ -1121,21 +1146,31 @@ for ((i = 0; i < N; i++)); do
   [ "${R_SEL[i]}" -eq 1 ] || continue
   t=${R_TG[i]}
   printf '%s==>%s %s\n' "$C_BLD" "$C_RST" "$(action $i)"
+  why=""   # empty: done; else what was not done, and why
   case ${R_KD[i]} in
     delete|empty)
-      if ! safe_path "$t"; then echo "    skipped: not a path inside your home directory"; fail=$((fail + 1)); continue; fi
-      if [ ! -e "$t" ] && [ ! -L "$t" ]; then echo "    already gone"; continue; fi
-      remove "${R_KD[i]}" "$t"
-      case $? in
-        4) echo "    skipped: now resolves outside your home directory"; fail=$((fail + 1)); continue ;;
-        5) echo "    skipped: now a symlink"; fail=$((fail + 1)); continue ;;
-        0) ;; *) false ;;
-      esac ;;
-    run) bash -c "$t" ;;
-    *) echo "    skipped: unknown action"; fail=$((fail + 1)); continue ;;
+      if ! safe_path "$t"; then why="skipped: not a path inside your home directory"
+      # Before "already gone": a parent that cannot be entered hides what is in it.
+      elif ! e=$(CDPATH='' cd -P -- "${t%/*}" 2>&1 >/dev/null); then why="failed: cannot enter $(short "${t%/*}"): ${e##*: }"
+      elif [ ! -e "$t" ] && [ ! -L "$t" ]; then echo "    already gone"; continue
+      else
+        remove "${R_KD[i]}" "$t"
+        case $? in
+          0) ;;
+          3) e=$(CDPATH='' cd -P -- "$t" 2>&1 >/dev/null || :); why="failed: cannot enter $(short "$t"): ${e##*: }" ;;
+          4) why="skipped: now resolves outside your home directory" ;;
+          5) why="skipped: now a symlink" ;;
+          *) why="failed: some files in $(short "$t") could not be deleted (rm said why, above)" ;;
+        esac
+      fi ;;
+    run) bash -c "$t" || why="failed: the command exited with $?" ;;
+    *) why="skipped: unknown action" ;;
   esac
-  # shellcheck disable=SC2181  # the status of whichever branch ran above
-  if [ $? -eq 0 ]; then ok=$((ok + 1)); else echo "    ${C_RED}failed${C_RST}"; fail=$((fail + 1)); fi
+  if [ -z "$why" ]; then ok=$((ok + 1))
+  else
+    case $why in failed:*) why="${C_RED}failed${C_RST}${why#failed}" ;; esac
+    echo "    $why"; fail=$((fail + 1))
+  fi
 done
 after=$(freekb)
 STAGE=finished

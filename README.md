@@ -29,7 +29,7 @@ $ cacheback -p ~/src
     230M  ~/.npm/_cacache                                         -> npm cache clean --force
     180M  ~/.nvm/versions                                         -> nvm ls; nvm uninstall <version>
     140M  ~/Library/Caches/Homebrew                               -> rm -rf ~/Library/Caches/Homebrew
-  Total (approx.): 2.4G
+  Total of these rows (approx.): 2.4G
 
 === Regenerable build outputs in project trees (top 30) ===
     260M  ~/src/shop/node_modules, modified 2024-03-03            -> rm -rf ~/src/shop/node_modules  (then npm/pnpm/yarn install)
@@ -86,8 +86,9 @@ Never offered for deleting:
 
 - installed tool versions (Node, Python, SDKs): the row shows the tool's own
   command instead, as `~/.nvm/versions` above
-- paths outside your home directory, and anything that needs `sudo` (Docker
-  items and tool commands act on the tool's own data)
+- paths outside your home directory, and anything that needs `sudo`. Rows
+  that run a tool (`docker rm`, `npm cache clean`) let that tool delete its
+  own data, wherever it keeps it
 - running containers, images in use, and Docker volumes (they may hold data)
 - with `-p`, anything inside tool dirs such as `~/.nvm` or `~/.cargo`, app
   bundles (`.app`) and npm's global installs, and a dir that has only the name
@@ -119,7 +120,8 @@ SIZE_KB <TAB> LEVEL <TAB> ACTION <TAB> TARGET <TAB> LABEL
 - macOS: give your terminal **Full Disk Access** to measure every folder.
 - WSL: the Windows-side disk (VHDX) does not shrink by itself; compact it from
   Windows.
-- Set `NO_COLOR=1` to turn colors off.
+- Set `NO_COLOR=1` to turn colors off (they are off anyway when the output is
+  not a terminal or `TERM=dumb`).
 
 ## License
 

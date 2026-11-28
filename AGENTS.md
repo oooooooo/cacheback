@@ -153,7 +153,7 @@ when named; all hidden dirs are pruned when the walk enters `~` from above.
 | Version managers, toolchains | `.asdf` `.cabal` `.cargo` `.deno` `.dotnet` `.elan` `.ghcup` `.gem` `.jenv` `.julia` `.nodenv` `.nvm` `.opam` `.pyenv` `.rbenv` `.rustup` `.rye` `.sdkman` `.stack` `.volta` `.bun` `.pub-cache` `.dartServer` `.gradle` `.m2` `.nuget` `.composer` `.cocoapods` `go/pkg` `.conda` `miniconda3` `anaconda3` `miniforge3` `mambaforge` `.fnm` `.fvm` `fvm` `.jdks` `.virtualenvs` `.pixi` `.mamba` `micromamba` `n` `.npm-global` `.npm-packages` `.linuxbrew` `opt` |
 | Package caches, stores, per-user installs | `.npm` `.pnpm-store` `.yarn` `.cache` `.local` `.config` `Library/pnpm` `Library/Caches` |
 | Editors, remote servers, AI agents | `.vscode` `.vscode-server` `.vscode-insiders` `.cursor` `.cursor-server` `.windsurf` `.windsurf-server` `.zed` `.claude` `.codex` `.gemini` `.copilot` `.vscode-oss` `.codeium` `.kiro` `.trae` `.positron` |
-| SDKs, devices, containers | `.android` `Android` `Library/Android` `.platformio` `.arduino15` `.espressif` `.mozbuild` `.docker` `.colima` `.minikube` `.kube` `.vagrant.d` `.terraform.d` `.ollama` `.ccache` `.aws` `.var` (Flatpak) `snap` |
+| SDKs, devices, containers | `.android` `Android` `Library/Android` `.platformio` `.arduino15` `.espressif` `.mozbuild` `.docker` `.colima` `.minikube` `.kube` `.vagrant.d` `.terraform.d` `.ollama` `.ccache` `.aws` `.var` (Flatpak) `snap` `emsdk` |
 | macOS app data | `Library/Application Support` `Library/Developer` `Library/Containers` |
 <!-- markdownlint-enable MD013 -->
 
@@ -165,7 +165,8 @@ Add a dir here and in `TOOLDIRS` together, with a case in
 `emit` writes one record per deletable item to fd 3. With `-t` (implies `-q`),
 fd 3 is the original stdout and the report goes to `/dev/null`. When the delete
 prompt will be shown, fd 3 is a `mktemp` file that the checklist reads after
-the report (sorted by size, one per action, paths outside `$HOME` dropped) and
+the report (sorted by size, the largest per action and target, paths outside
+`$HOME` dropped) and
 removes right away; an EXIT trap also removes it. Otherwise fd 3 is
 `/dev/null`.
 
@@ -239,10 +240,11 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   call. `tests/test_missing_tools.sh` runs every path with only those
   commands. The README does not list requirements: a missing command is named
   at run time.
-- Use `DU`/`DF`/`LS` wrappers (`command du` etc.): the author's interactive
-  shell aliases `du`→`dust`, `df`→`duf`, `ls`→colored ls. Aliases do not apply
-  to scripts, but keep the wrappers for safety.
-- Colors: only when stdout is a TTY and `NO_COLOR` is unset. Print sizes with
+- Use the `DU`/`DF` wrappers (`command du`, `command df`): the author's
+  interactive shell aliases `du`→`dust` and `df`→`duf`. Aliases do not apply
+  to scripts, but keep the wrappers for safety; `ls` is not used.
+- Colors: only when stdout is a TTY, `TERM` is not `dumb` and `NO_COLOR` is
+  unset. Print sizes with
   `hsize KB [WIDTH]` (pads, then colors: >= 1G red, >= 100M yellow, else
   green), suggested commands with `cmd`, section headers with `hdr`. Never put
   color codes inside `%Ns` padding (escape codes break alignment) — pad first,
