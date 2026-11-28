@@ -15,12 +15,10 @@
 # corrupting quoted paths in hints. Older bash lacks the option; ignore the error there.
 shopt -u patsub_replacement 2>/dev/null || true
 
-# RFC 9457 problem details on stderr, then exit.
-problem() { # title line detail
-  local d="cacheback:$2: $3"; d=${d//\\/\\\\}; d=${d//\"/\\\"}; d=${d//[[:cntrl:]]/?}
-  printf '{"type":"about:blank","title":"%s","detail":"%s"}\n' "$1" "$d" >&2
-  exit 2
-}
+# Errors: one line on stderr, "cacheback: what: details" (control characters shown as ?, so a
+# HOME holding a newline stays one line). A usage mistake exits 2 and points at -h, others 1.
+die() { local m=${1//[[:cntrl:]]/?}; printf 'cacheback: %s\n' "$m" >&2; exit 1; }
+usage_error() { local m=${1//[[:cntrl:]]/?}; printf "cacheback: %s\nTry 'cacheback -h'.\n" "$m" >&2; exit 2; }
 # Every macOS and Linux install has these; a minimal container may not. Checked before -h,
 # which needs awk and sed too, so a missing one is named instead of failing halfway.
 miss=""
@@ -29,7 +27,7 @@ for c in awk basename bash cat cut date df du find grep head mktemp rm sed sort 
   uname xargs; do
   command -v "$c" >/dev/null 2>&1 || miss="$miss $c"
 done
-[ -z "$miss" ] || problem "Required commands not found" "$LINENO" "missing:$miss; install them with the package manager"
+[ -z "$miss" ] || die "required commands not found:$miss (install them with the package manager)"
 
 MIN_MB=100
 QUICK=0
@@ -37,7 +35,7 @@ TSV=0
 NOPROMPT=0
 PROJECT_DIRS=()
 usage() { awk 'NR>1 && !/^#/{exit} NR>1' "$0" | sed 's/^# \{0,1\}//'; }
-while getopts "m:qp:tnh" o; do
+while getopts ":m:qp:tnh" o; do
   case $o in
     m) MIN_MB=$OPTARG ;;
     q) QUICK=1 ;;
@@ -45,9 +43,16 @@ while getopts "m:qp:tnh" o; do
     t) TSV=1; QUICK=1 ;;
     n) NOPROMPT=1 ;;
     h) usage; exit 0 ;;
-    *) usage >&2; exit 1 ;;
+    :) usage_error "-$OPTARG needs a value" ;;
+    *) usage_error "unknown option: -$OPTARG" ;;
   esac
 done
+shift $((OPTIND - 1))
+# A path without -p would be ignored: the scan would run without it and say nothing.
+[ $# -eq 0 ] || usage_error "unexpected argument: '$1' (to scan a project tree, use -p)"
+# Checked as text first: $(( )) runs code in a value such as x[$(cmd)], and reads 08 as octal.
+case $MIN_MB in ''|*[!0-9]*) usage_error "-m expects a whole number of MB: '$MIN_MB'" ;; esac
+MIN_MB=$((10#$MIN_MB))
 
 # --- OS detection ----------------------------------------------------------
 OS=${CB_OS:-}
@@ -55,7 +60,7 @@ if [ -z "$OS" ]; then
   case "$(uname -s)" in
     Darwin) OS=mac ;;
     Linux)  OS=linux ;;
-    *) echo "Unsupported OS: $(uname -s)"; exit 1 ;;
+    *) die "unsupported OS: $(uname -s) (macOS and Linux only)" ;;
   esac
 fi
 WSL=0
@@ -73,14 +78,18 @@ phys() {
 }
 # Every delete is checked against $H: an empty or relative HOME would make that check pass
 # for any path. cd + pwd also drops a trailing slash and "//".
-case ${HOME:-} in /*) ;; *) problem "HOME is not an absolute path" "$LINENO" "HOME='${HOME:-}'" ;; esac
+case ${HOME:-} in /*) ;; *) die "HOME is not an absolute path: '${HOME:-}'" ;; esac
 # "|" would split the target lists built from $H.
-case $HOME in *[[:cntrl:]]*|*'|'*) problem "HOME contains a control character or |" "$LINENO" "HOME='$HOME'" ;; esac
-H=$(CDPATH='' cd -- "$HOME" 2>/dev/null && pwd) || problem "HOME is not a directory" "$LINENO" "HOME='$HOME'"
-HP=$(phys "$H") || problem "HOME is not a directory" "$LINENO" "HOME='$HOME'"
+case $HOME in *[[:cntrl:]]*|*'|'*) die "HOME contains a control character or |: '$HOME'" ;; esac
+if ! H=$(CDPATH='' cd -- "$HOME" 2>/dev/null && pwd); then
+  # cd's own message, without bash's "cacheback: line N: cd: HOME:" in front.
+  # shellcheck disable=SC2164  # this cd is expected to fail: its message is the point
+  err=$(CDPATH='' cd -- "$HOME" 2>&1 >/dev/null); die "HOME is not a directory: '$HOME': ${err##*: }"
+fi
+HP=$(phys "$H") || die "HOME's physical path cannot be read or holds a control character: '$HOME'"
 # "//" is the root dir too (pwd keeps it).
-case $H in *[!/]*) ;; *) problem "HOME is the root directory" "$LINENO" "HOME='$HOME'" ;; esac
-case $HP in *[!/]*) ;; *) problem "HOME is the root directory" "$LINENO" "HOME='$HOME'" ;; esac
+case $H in *[!/]*) ;; *) die "HOME is the root directory: '$HOME'" ;; esac
+case $HP in *[!/]*) ;; *) die "HOME is the root directory: '$HOME'" ;; esac
 inside_home() { # dir: true when it resolves inside the physical home dir (or is it)
   local d; d=$(phys "$1") || return 1
   case $d/ in "$HP"/*) ;; *) return 1 ;; esac

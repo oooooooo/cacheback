@@ -71,7 +71,7 @@ check eval 'printf "%s\n" "$out" | grep -q "^compared with $base"'
 
 CASE="cacheback -t fails (HOME=/): an error, exit 2, not a pass"
 out=$(RH=/ run -o "$R/cacheback" "$S")
-check eval 'printf "%s\n" "$out" | grep -q "^ERROR  cacheback -t exit 2"'
+check eval 'printf "%s\n" "$out" | grep -q "^ERROR  cacheback -t exit 1"'
 check eval 'printf "%s\n" "$out" | grep -q "HOME"'   # its message is shown
 check rc 2
 

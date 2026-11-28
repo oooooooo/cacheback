@@ -9,7 +9,7 @@ unset NVM_DIR FNM_DIR VOLTA_HOME PNPM_HOME BUN_INSTALL DENO_DIR CARGO_HOME RUSTU
   MAMBA_ROOT_PREFIX NPM_CONFIG_PREFIX npm_config_prefix N_PREFIX GOPATH
 # Deleting stays inside the real home dir and never reaches data that cannot be regenerated:
 # - an unusable HOME (unset, empty, relative, missing, /, a link to /, control characters or
-#   "|") stops cacheback with an RFC 9457 error on stderr, in every mode;
+#   "|") stops cacheback with a one-line "cacheback: HOME ..." error on stderr, in every mode;
 # - XDG_CACHE_HOME is used only when it resolves to a dir strictly inside $HOME and outside
 #   ~/Library (except ~/Library/Caches); otherwise ~/.cache is used and the report says so;
 # - a parent dir that is (or becomes, after the scan) a symlink to outside $HOME is not
@@ -47,14 +47,12 @@ for bad in UNSET EMPTY REL ROOT DSLASH MISSING FILE ROOTLINK NL TAB MIDNL ESC PI
   if [ $bad = UNSET ]; then e=(env -u HOME); else e=(env HOME="$h"); fi
   printf 'y\nayy\n' | (cd "$T" && "${e[@]}" CB_ASSUME_TTY=1 TERM=xterm TMPDIR="$T/tmp" CB_OS=linux PATH=$P \
     "$CB" "${args[@]}" > "$W/stdout" 2> "$W/stderr"); st=$?
-  check [ "$st" -ne 0 ]
+  check [ "$st" -eq 1 ]
   check [ ! -s "$W/stdout" ]
   check [ "$(grep -c '' "$W/stderr")" -eq 1 ]
   check eval '! grep -q "$(printf "\t")" "$W/stderr"'
-  check eval 'grep -Eqx "\{\"type\":\"about:blank\",\"title\":\"HOME [^\"]+\",\"detail\":\"cacheback:[0-9]+: HOME=.*\"\}" "$W/stderr"'
-  if command -v python3 >/dev/null; then
-    check python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["type"] and d["title"].startswith("HOME") and "cacheback:" in d["detail"]' "$W/stderr" 2>/dev/null
-  fi
+  check eval 'grep -Eqx "cacheback: HOME (is not an absolute path|contains a control character or \||is not a directory|is the root directory): .*" "$W/stderr"'
+  check eval '! LC_ALL=C grep -q "[[:cntrl:]]" "$W/stderr"'   # one line, whatever HOME holds
   check [ -s "$pr/node_modules/a" ]
   check [ -s "$T/proj/node_modules/a" ]
   check [ -z "$(ls -A "$T/tmp")" ]

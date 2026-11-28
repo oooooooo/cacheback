@@ -53,8 +53,8 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
 1. Option parsing, OS detection (`uname`; WSL via `/proc/version` containing
    "microsoft").
 2. `HOME` check (absolute, an existing dir, not `/` even through a symlink,
-   no control characters or `|`; otherwise an RFC 9457 JSON error on stderr
-   and exit 2), then path variables: `H` (`HOME` without a trailing slash),
+   no control characters or `|`; otherwise a `cacheback: HOME ...` line on
+   stderr and exit 1), then path variables: `H` (`HOME` without a trailing slash),
    `HP` (its physical path), `L=~/Library`, `AS=~/Library/Application
    Support`, and `C=$XDG_CACHE_HOME` only if its physical path is strictly
    inside `$HP` and not in `~/Library` other than `~/Library/Caches` (else
@@ -228,8 +228,13 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   misses both; `tests/test_bash32_parse.sh` checks them (with `/bin/bash` on
   a Mac, with `tests/lib/bash32_comsub.py` elsewhere).
 - Shebang is `#!/usr/bin/env bash`.
+- Errors are one line on stderr, `cacheback: what: details`, with the raw
+  error at the end (`die`); a usage mistake (an unknown option, a `-m` that
+  is not a whole number, an argument without `-p`) adds `Try 'cacheback -h'.`
+  and exits 2 (`usage_error`), anything else exits 1. Nothing goes to stdout,
+  so `-t` gives no records. `tests/test_cli_errors.sh` covers each one.
 - Every external command the script needs is in the check near the top
-  (`Required commands not found`); add a new one there. `stty` is not (the
+  (`required commands not found`); add a new one there. `stty` is not (the
   checklist copes without it), nor `docker` and the tools that `run` records
   call. `tests/test_missing_tools.sh` runs every path with only those
   commands. The README does not list requirements: a missing command is named
