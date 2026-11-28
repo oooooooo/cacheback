@@ -80,7 +80,9 @@ else
   echo "note: permissions are not enforced here (root?): the cannot-enter and rm cases are skipped"
 fi
 CASE="a command that fails: its exit status"
-H=$T/d3; mk "$H/.npm/_cacache"; mkdir -p "$H/bin"; printf '#!/bin/sh\nexit 3\n' > "$H/bin/npm"; chmod +x "$H/bin/npm"
+H=$T/d3; mk "$H/.npm/_cacache"
+# Without the stub, a real npm on PATH would run.
+{ mkdir -p "$H/bin" && printf '#!/bin/sh\nexit 3\n' > "$H/bin/npm" && chmod +x "$H/bin/npm"; } || { echo "FAIL: the npm stub was not made"; exit 1; }
 out=$(del "$H" 'y\n yy\n' ':')
 check eval 'printf "%s\n" "$out" | grep -q "^    failed: the command exited with 3$"'
 
