@@ -22,7 +22,7 @@ terminal.
 
 <!-- markdownlint-disable MD013 -->
 ```text
-$ cacheback -p ~/src
+$ cacheback
 === Known caches (>= 100 MB) ===
     820M  ~/Library/pnpm/store                                    -> pnpm store prune
     750M  ~/Library/Caches                                        -> quit the app, then delete its folder (regenerated)
