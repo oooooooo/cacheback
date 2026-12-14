@@ -26,6 +26,16 @@ for os in linux mac; do
     case $line in *"rm -rf"*) echo "FAIL: $os: $d row prints rm: $line"; fail=1 ;; esac
   done
 done
+# workspaceStorage holds each workspace's editor and extension state (ExtensionContext.storageUri):
+# not a cache, so its row says so and suggests no cleanup.
+H="$T/vscode"; mk "$H/Library/Application Support/Code/User/workspaceStorage/0123abcd"
+out=$(HOME=$H CB_OS=mac NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -q -n -m 1 2>&1)
+line=$(printf '%s\n' "$out" | grep -F 'workspaceStorage' | head -1)
+case $line in
+  *"per-workspace state of the editor and extensions, not a cache"*) ;;
+  *) echo "FAIL: workspaceStorage row: $line"; fail=1 ;;
+esac
+case $line in *delete*|*"rm -rf"*) echo "FAIL: workspaceStorage row suggests deleting: $line"; fail=1 ;; esac
 # Trash holds files the user deleted (maybe the only copy) and Logs the record of a crash: both
 # are offered only as review. Docker prune commands remove stopped containers, unused images and
 # volumes, and buildx prune acts on whichever builder is current: shown as hints, never run.

@@ -129,10 +129,13 @@ check eval 'printf "%s\n" "$sec" | grep -Eq "^ +2K  retag \(myapp:old\), last ra
 check eval '! printf "%s\n" "$sec" | grep -Eq "web|paused|restarting|mnt|leaving"'
 check eval '[ "$(line "$sec" retag)" -lt "$(line "$sec" olddb)" ] && [ "$(line "$sec" olddb)" -lt "$(line "$sec" neverrun)" ]'
 sec=$(printf '%s\n' "$out" | sed -n '/^=== Docker images no container uses/,/^$/p')
-check eval 'printf "%s\n" "$sec" | grep -Eq "^ +1\.0G  node:18 node:lts-old, tagged 2024-05-06 +-> docker rmi --no-prune node:18 node:lts-old$"'
-check eval 'printf "%s\n" "$sec" | grep -Eq "^ +2\.8G  ghcr\.io/x/tool:2\.0, tagged 2026-11-10 +-> docker rmi --no-prune ghcr\.io/x/tool:2\.0$"'
+# A tagged image's command checks that its tags still name the measured image, as the record does:
+# a command copied later must not remove whatever image a tag names by then.
+check eval 'printf "%s\n" "$sec" | tr -s " " | grep -qF "node:18 node:lts-old, tagged 2024-05-06 -> [ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' node:18 node:lts-old | sort -u)\" = sha256:$INO ] && docker rmi --no-prune node:18 node:lts-old"'
+check eval 'printf "%s\n" "$sec" | tr -s " " | grep -qF "ghcr.io/x/tool:2.0, tagged 2026-11-10 -> [ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' ghcr.io/x/tool:2.0 | sort -u)\" = sha256:$ITO ] && docker rmi --no-prune ghcr.io/x/tool:2.0"'
+check eval '! printf "%s\n" "$sec" | grep -E -- "-> docker rmi --no-prune " | grep -Evq "sha256:[0-9a-f]{64}$"'
 check eval 'printf "%s\n" "$sec" | grep -Eq "^ +48M  <none>, built 2023-07-08 +-> docker rmi --no-prune sha256:$IDA$"'
-check eval 'printf "%s\n" "$sec" | grep -Eq "^ +2M  oldtag:1, built 2021-05-05 +-> docker rmi --no-prune oldtag:1$"'
+check eval 'printf "%s\n" "$sec" | tr -s " " | grep -qF "oldtag:1, built 2021-05-05 -> [ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' oldtag:1 | sort -u)\" = sha256:$IOL ] && docker rmi --no-prune oldtag:1"'
 check eval '! printf "%s\n" "$sec" | grep -Eq "postgres|nginx|alpine|myapp|assets"'
 # No registry has it (no digest): shown with why, but no command to paste and no record.
 check eval 'printf "%s\n" "$sec" | grep -Eq "^ +67M  mydb:snapshot, tagged 2023-03-03  \(local only: no registry has it; docker save keeps a copy\)$"'
@@ -176,7 +179,7 @@ check eval '! printf "%s\n" "$out" | grep -Eq "olddb|<none>|tool:2\.0"'
 check eval 'printf "%s\n" "$out" | grep -q "neverrun"'
 check eval 'printf "%s\n" "$out" | grep -q "node:18"'
 # olddb was the only container on postgres:15, which is unused now.
-check eval 'printf "%s\n" "$out" | grep -Eq "postgres:15, tagged 2025-01-01 +-> docker rmi --no-prune postgres:15$"'
+check eval 'printf "%s\n" "$out" | tr -s " " | grep -qF "postgres:15, tagged 2025-01-01 -> [ \"\$(docker image inspect --format '"'"'{{.Id}}'"'"' postgres:15 | sort -u)\" = sha256:$IPG ] && docker rmi --no-prune postgres:15"'
 
 CASE="a tag moved to an image in use while the prompt was open"
 cp "$T/images" "$T/images.saved"; cp "$T/containers" "$T/containers.saved"; : > "$H/docker-calls"

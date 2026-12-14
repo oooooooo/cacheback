@@ -210,8 +210,9 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
 - Project scan: `delete`, level `project`. Docker containers and images: `run`,
   level `review`: `docker rm <full id>` (the engine resolves a name before an
   ID prefix), `docker rmi --no-prune sha256:<id>` for an untagged image, and
-  for a tagged one the report's `docker rmi --no-prune <tags>` behind a check
-  that every tag still names the measured image ID. Never `-f`. Tags must
+  for a tagged one `docker rmi --no-prune <tags>` behind a check that every
+  tag still names the measured image ID (the report prints the same checked
+  command). Never `-f`. Tags must
   match `[A-Za-z0-9._/:@ -]`. Dates: `last ran` (`FinishedAt`), `tagged`
   (`Metadata.LastTagTime`, which re-tagging or re-pulling resets), `built`.
 - "Other items" rows are listed, but a record (`delete`, level `review`) and
@@ -231,7 +232,11 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   parent's child), so a dir swapped for a symlink is not followed. The
   checklist also records where each parent resolved when it was loaded
   (`R_PP`): a link moved since, even inside the home dir, is skipped
-  ("now resolves elsewhere"). "Other
+  ("now resolves elsewhere"). `remove` also skips a target with a mount
+  point at or below it in `/proc/self/mountinfo` (`mounted_in`; tests point
+  `CB_MOUNTINFO` at a file), and deletes with `find -xdev -delete`, so it
+  never crosses to another filesystem where there is no mount table.
+  `tests/test_mounts.sh` mounts tmpfs in a user namespace. "Other
   items" of a dir that resolves outside the home dir are not listed, and
   Known caches rows there show no `rm` command. On macOS, names are matched
   case-insensitively against the known entries.
@@ -422,10 +427,11 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
       `docker system prune -a --volumes` and `docker buildx prune` hints; a
       project outside `~` printed `rm`; a carriage return in a name reached
       the terminal; a relative `DOCKER_CONFIG` changed meaning in `/`.
-- [ ] Not fixed from that review: a writable mount inside a candidate is
-      deleted through (`rm -rf` crosses mounts; not reproduced); the report
-      prints `docker rmi <tags>` without the tag check the checklist runs;
-      `workspaceStorage`'s hint.
+- [x] Left from that review, fixed with tests: a mount inside a candidate was
+      deleted through (`mounted_in`, `find -xdev`); the report printed
+      `docker rmi <tags>` without the tag check; `workspaceStorage` was
+      suggested for deleting (a `note: ...` hint is printed as a note, with
+      no command).
 - [ ] Ideas not implemented yet (from a Codex review): `$TMPDIR` /
       `DARWIN_USER_CACHE_DIR` on macOS, Docker buildx builders
       (`docker buildx du`).

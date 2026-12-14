@@ -96,6 +96,9 @@ Never offered for deleting:
   a tool dir
 - browsers pinned per tool version (Playwright, Puppeteer) and
   `~/.m2/repository`, which can hold what `mvn install` put there
+- VS Code's `workspaceStorage` (each workspace's editor and extension state)
+- anything on another disk or share mounted inside a selected dir: such a
+  dir is skipped
 
 Review rows are not caches: Trash, logs, a dir that only says it is a
 cache, Docker containers and images. The checklist lists them after the

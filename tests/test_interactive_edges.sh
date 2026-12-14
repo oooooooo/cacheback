@@ -24,14 +24,16 @@ n=$(env_run bash -c 'trap "" PIPE; exec "$0" -t -m 1' "$CB" | grep -c 'marked as
 rm -rf "$T/.cache"
 
 # Ctrl-C while a selected command runs: the user is told deleting stopped.
-printf '#!/bin/sh\nsleep 5\n' > "$T/bin/npm"; chmod +x "$T/bin/npm"
+printf '#!/bin/sh\n: > "$HOME/npm-started"; sleep 30\n' > "$T/bin/npm"; chmod +x "$T/bin/npm"
 # Without job control a background job starts with SIGINT ignored, and bash cannot trap a signal
 # ignored at entry, so the INT below would never reach cacheback's trap. set -m keeps SIGINT.
 out=$T/out; set -m
-( printf 'y\n yy\n'; sleep 10 ) | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 > "$out" 2>&1 &
+( printf 'y\n yy\n'; sleep 60 ) | CB_ASSUME_TTY=1 env_run "$CB" -q -m 1 > "$out" 2>&1 &
 # Only this job's process group (set -m gives it one): pkill -f also hit cacheback runs of other
 # tests running at the same time.
-sleep 4; kill -INT -- -"$(jobs -p | tail -1)" 2>/dev/null; wait 2>/dev/null; set +m
+# Ctrl-C once the selected command runs: a fixed delay hit the scan on a slow disk.
+for _ in $(seq 1 300); do [ -e "$T/npm-started" ] && break; sleep 0.1; done
+kill -INT -- -"$(jobs -p | tail -1)" 2>/dev/null; wait 2>/dev/null; set +m
 grep -q 'Interrupted.*in progress may be partly deleted' "$out" || { echo "FAIL: no message after Ctrl-C while deleting"; tail -3 "$out"; fail=1; }
 rm -f "$T/bin/npm"
 

@@ -347,7 +347,7 @@ $L/Containers/com.docker.docker|Docker Desktop disk|docker system df shows what 
 $AS/Code/Cache|VS Code cache|quit VS Code, then delete
 $AS/Code/CachedData|VS Code cache|quit VS Code, then delete
 $AS/Code/CachedExtensionVSIXs|VS Code extension downloads|rm -rf it
-$AS/Code/User/workspaceStorage|VS Code workspace state|delete stale entries
+$AS/Code/User/workspaceStorage|VS Code workspace state|note: per-workspace state of the editor and extensions, not a cache
 $AS/Slack/Cache|Slack cache|quit Slack, then delete
 $AS/Slack/Service Worker/CacheStorage|Slack cache|quit Slack, then delete
 $AS/Google/Chrome/Default/Service Worker|Chrome service workers|Chrome > Settings > Delete browsing data
@@ -427,6 +427,8 @@ while IFS='|' read -r p desc how; do
   cache_emit "$kb" "$p" "$desc" "$how"
   # A pasted rm would delete through a parent that is a link to elsewhere.
   note=""
+  # "note: ..." is not a command: printed as the row's note, with nothing to paste.
+  case $how in "note: "*) note=${how#note: }; how="" ;; esac
   case $(cache_kind "$p" "$how") in delete|empty) inside_home "${p%/*}" || { how=""; note="resolves outside your home directory"; } ;; esac
   RES+="$kb|$(short "$p")|$desc|$how|$note"$'\n'
   # Children of a listed parent are already included in the parent's size.
@@ -521,9 +523,12 @@ docker_items() {
     # --no-prune: untagged parent images were not measured or shown. A tag may be moved to
     # another image before the delete runs, so the checklist removes tags only while they all
     # still name the image that was measured.
+    # The report prints the same check: a command copied later must not remove whatever image a
+    # tag names by then.
     if [ -n "$tags" ]; then
-      c="docker rmi --no-prune $tags"; lb=$tags
-      rc="[ \"\$(docker image inspect --format '{{.Id}}' $tags | sort -u)\" = $id ] && $c"
+      lb=$tags
+      rc="[ \"\$(docker image inspect --format '{{.Id}}' $tags | sort -u)\" = $id ] && docker rmi --no-prune $tags"
+      c=$rc
     else c="docker rmi --no-prune $id"; rc=$c; lb="<none>"; fi
     if [ -n "$(day "$tagged")" ]; then key=$tagged; when="tagged $(day "$tagged")"
     else key=$created; when="built $(day "$created")"; fi
@@ -957,6 +962,16 @@ safe_path() {
 # must resolve to the parent's child of that name), so a dir swapped for a symlink after a check
 # is not followed. Exit 3: a dir cannot be entered; 4: outside home; 5: an empty target that is
 # a symlink; else rm's status.
+mounted_in() { # physical dir -> true if the mount table (Linux) has a mount point at or below it
+  local mi=${CB_MOUNTINFO:-/proc/self/mountinfo}
+  [ -r "$mi" ] || return 1
+  # Field 5 is the mount point, with a space, tab, newline and backslash written in octal;
+  # the dir goes through the environment, as awk -v would read backslashes in it.
+  CB_T=$1 LC_ALL=C awk '{ m = $5; gsub(/\\040/, " ", m); gsub(/\\011/, "\t", m)
+      gsub(/\\012/, "\n", m); gsub(/\\134/, "\\", m); t = ENVIRON["CB_T"]
+      if (m == t || substr(m, 1, length(t) + 1) == t "/") { f = 1; exit } }
+    END { exit !f }' "$mi"
+}
 remove() { # action target [the parent's physical path when the checklist was loaded]
   local action=$1 t=$2 was=${3:-}
   ( CDPATH='' cd -P -- "${t%/*}" 2>/dev/null || exit 3
@@ -964,13 +979,16 @@ remove() { # action target [the parent's physical path when the checklist was lo
     # A parent link moved to another dir inside the home dir: not what was measured.
     [ -z "$was" ] || [ "$(phys .)" = "$was" ] || exit 6
     b=${t##*/}
-    if [ "$action" = delete ]; then rm -rf -- "./$b"; exit; fi
-    [ -L "./$b" ] && exit 5
     pp=$(phys .) || exit 3
+    # A mount inside (a bind mount, a share) holds data from elsewhere; -xdev also keeps find
+    # on this filesystem where there is no mount table (a mount point then fails to go).
+    [ -L "./$b" ] || ! mounted_in "$pp/$b" || exit 7
+    if [ "$action" = delete ]; then find "./$b" -xdev -delete; exit; fi
+    [ -L "./$b" ] && exit 5
     cd -P -- "./$b" || exit 3
     # A link swapped in now could even point at the home dir itself, which is inside it.
     [ "$(phys .)" = "$pp/$b" ] || exit 4
-    find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + )
+    find . -xdev -mindepth 1 -delete )
 }
 freekb() { dfk | awk '{print $2}'; }
 
@@ -1276,6 +1294,7 @@ for ((i = 0; i < N; i++)); do
           4) why="skipped: now resolves outside your home directory" ;;
           5) why="skipped: now a symlink" ;;
           6) why="skipped: now resolves elsewhere (a link changed since the scan)" ;;
+          7) why="skipped: a filesystem is mounted inside it" ;;
           *) why="failed: some files in $(short "$t") could not be deleted (rm said why, above)" ;;
         esac
       fi ;;
