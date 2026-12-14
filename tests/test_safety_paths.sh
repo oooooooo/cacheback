@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2088,SC2016,SC2034,SC2329  # "~/..." is literal output; checks read variables inside eval.
+# shellcheck disable=SC2088,SC2016,SC2034,SC2329,SC2086  # "~/..." is literal output; checks read variables inside eval; paths are mktemp names.
 . "$(dirname "$0")/lib/env.sh" || exit 1
 # Deleting stays inside the real home dir and never reaches data that cannot be regenerated:
 # - an unusable HOME (unset, empty, relative, missing, /, a link to /, control characters or
@@ -16,6 +16,8 @@ check() { "$@" || { echo "FAIL: $CASE: $*"; fail=1; }; }
 mk() { mkdir -p "$1"; head -c "${2:-1100000}" /dev/zero > "$1/a"; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 nd() { mktemp -d "$W/t.XXXXXX"; }
+# An unknown child of the cache dir is offered (as review) only when it marks itself a cache.
+tmk() { mk "$@"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$1/CACHEDIR.TAG"; }
 mkdir -p "$W/bin"; printf '#!/bin/sh\nexit 1\n' > "$W/bin/docker"; chmod +x "$W/bin/docker"
 P=$W/bin:$ND:/usr/bin:/bin
 # all KEYS ENV...: pick everything in the checklist and confirm.
@@ -65,7 +67,7 @@ check [ ! -e "$T/real/.npm/_logs" ]
 # value points at is offered.
 for x in HOME HOME/ HOME/. LIBRARY APPSUPPORT MOBILE ALIASHOME ALIASLIB ALIASAS ALIASOUT ALIASPIPE OUT REL PIPE MISSING FILE NL; do
   CASE="XDG_CACHE_HOME=$x"; T=$(nd); O=$(nd); os=linux
-  mk "$T/.cache/unknownapp"; mk "$T/Documents/report"; keep=()
+  tmk "$T/.cache/unknownapp"; mk "$T/Documents/report"; keep=()
   case $x in
     HOME) X=$T ;; HOME/) X=$T/ ;; HOME/.) X=$T/. ;;
     LIBRARY) os=mac; X=$T/Library; mk "$X/Mobile Documents/x"; mk "$X/Messages"; keep=("$X/Mobile Documents/x" "$X/Messages") ;;
@@ -90,24 +92,24 @@ for x in HOME HOME/ HOME/. LIBRARY APPSUPPORT MOBILE ALIASHOME ALIASLIB ALIASAS 
   check eval '! printf "%s\n" "$out" | grep -Eq -- "-> rm -rf (/|rel|.*(JetBrains|Documents|Mobile|Messages|SomeApp|lib|CloudDocs))"'
   check eval '! printf "%s\n" "$tsv" | grep -Eq "$O|/rel/cache|JetBrains|Documents|Mobile Documents|Messages|SomeApp|CloudDocs|/xc/|/alias/|Google"'
   out=$(cd "$T" && all 'y\nayy\n' HOME="$T" "XDG_CACHE_HOME=$X" CB_OS=$os "$CB" -q -m 1)
-  check [ ! -e "$T/.cache/unknownapp" ]
+  check [ -s "$T/.cache/unknownapp"/a ]   # review: a does not select it
   check [ -s "$T/Documents/report/a" ]
   for f in ${keep[@]+"${keep[@]}"}; do check [ -s "$f/a" ]; done
 done
 
 # Accepted XDG_CACHE_HOME values: no note, and its children are offered and deleted.
 for x in PLAIN SLASH LINKIN HOMELINK LIBCACHES; do
-  CASE="XDG_CACHE_HOME accepted: $x"; T=$(nd); os=linux; h=$T; mk "$T/xc/unknownapp"; X=$T/xc
+  CASE="XDG_CACHE_HOME accepted: $x"; T=$(nd); os=linux; h=$T; tmk "$T/xc/unknownapp"; X=$T/xc
   case $x in
     SLASH) X=$T/xc/ ;;
     LINKIN) mv "$T/xc" "$T/realxc"; ln -s "$T/realxc" "$T/xc" ;;
     HOMELINK) mkdir "$T/real"; mv "$T/xc" "$T/real/xc"; ln -s "$T/real" "$T/link"; h=$T/link; X=$T/link/xc ;;
-    LIBCACHES) os=mac; rm -rf "$T/xc"; X=$T/Library/Caches; mk "$X/unknownapp" ;;
+    LIBCACHES) os=mac; rm -rf "$T/xc"; X=$T/Library/Caches; tmk "$X/unknownapp" ;;
   esac
   out=$(cd "$T" && all 'y\nayy\n' HOME="$h" "XDG_CACHE_HOME=$X" CB_OS=$os "$CB" -q -m 1)
   check eval '! printf "%s\n" "$out" | grep -q "XDG_CACHE_HOME"'
   check eval 'printf "%s\n" "$out" | grep -q "unknownapp"'
-  check [ ! -e "$X/unknownapp" ]
+  check [ -s "$X/unknownapp"/a ]   # review: a does not select it
   check [ -d "$X" ]
 done
 
@@ -147,17 +149,17 @@ check [ ! -e "$T/.gradle/caches" ]
 CASE="links that are the target itself"; T=$(nd); O=$(nd)
 # The empty target or an Other items child is itself a link to outside: at most the link goes.
 mk "$O/tf/p"; mkdir -p "$T/.terraform.d"; ln -s "$O/tf" "$T/.terraform.d/plugin-cache"
-mk "$O/big"; mkdir -p "$T/.cache"; ln -s "$O/big" "$T/.cache/biglink"; mk "$T/.cache/unknownapp"
+mk "$O/big"; mkdir -p "$T/.cache"; ln -s "$O/big" "$T/.cache/biglink"; tmk "$T/.cache/unknownapp"
 out=$(cd "$T" && all 'y\nayy\n' HOME=$T CB_OS=linux "$CB" -q -m 1)
 check [ -s "$O/tf/p/a" ]
 check [ -s "$O/big/a" ]
-check [ ! -e "$T/.cache/unknownapp" ]
+check [ -s "$T/.cache/unknownapp"/a ]   # review: a does not select it
 
 CASE="parents that are symlinks inside the home dir"; T=$(nd)
-mk "$T/realcache/unknownapp"; ln -s "$T/realcache" "$T/.cache"
+tmk "$T/realcache/unknownapp"; ln -s "$T/realcache" "$T/.cache"
 mk "$T/realtf/plugin-cache/p"; ln -s "$T/realtf" "$T/.terraform.d"
 out=$(cd "$T" && all 'y\nayy\n' HOME=$T CB_OS=linux "$CB" -q -m 1)
-check [ ! -e "$T/realcache/unknownapp" ]
+check [ -s "$T/realcache/unknownapp"/a ]   # review: a does not select it
 check [ ! -e "$T/realtf/plugin-cache/p" ]
 check [ -d "$T/realtf/plugin-cache" ]
 
@@ -175,6 +177,19 @@ check [ -s "$O/npm/_logs/a" ]
 check [ -s "$O/tf/plugin-cache/p/a" ]
 check [ -s "$T/npm.real/_logs/a" ]
 check eval '[ "$(grep -c "skipped: now resolves outside your home directory" "$W/swap.out")" -eq 2 ]'
+rm -f "$W/keys"
+
+CASE="a parent link retargeted inside the home dir after the scan"; T=$(nd)
+mk "$T/cache-a/_logs"; mk "$T/other/_logs"; ln -s cache-a "$T/.npm"
+mkfifo "$W/keys"; ( cd "$T" && env CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$P "$CB" -q -m 1 < "$W/keys" > "$W/retarget.out" 2>&1 ) &
+exec 5> "$W/keys"; printf 'y\n' >&5
+ready=0; for _ in $(seq 1 300); do grep -q 'Delete some' "$W/retarget.out" 2>/dev/null && { ready=1; break; }; sleep 0.1; done
+check [ "$ready" -eq 1 ]
+sleep 0.5
+rm "$T/.npm"; ln -s other "$T/.npm"   # still inside the home dir, but not what was measured
+printf 'ayy\n' >&5; exec 5>&-; wait
+check [ -s "$T/other/_logs/a" ]
+check eval 'grep -q "skipped: now resolves elsewhere" "$W/retarget.out"'
 rm -f "$W/keys"
 
 # The link points outside, or at the home dir itself (whose contents are not the cache).
@@ -197,9 +212,9 @@ EOF
 done
 
 for os in linux mac; do
-  CASE="a known cache dir created during the scan ($os)"; T=$(nd); mk "$T/.android/avd"; mk "$T/.cache/unknownapp"
+  CASE="a known cache dir created during the scan ($os)"; T=$(nd); mk "$T/.android/avd"; tmk "$T/.cache/unknownapp"
   G=$T/.cache/Google; trig=/.android
-  [ $os = mac ] && { G=$T/Library/Caches/Google; trig=/Library/Logs; mk "$T/Library/Logs/x"; mk "$T/Library/Caches/unknownapp"; }
+  [ $os = mac ] && { G=$T/Library/Caches/Google; trig=/Library/Logs; mk "$T/Library/Logs/x"; tmk "$T/Library/Caches/unknownapp"; }
   # du creates Android Studio's Local History while a dir listed after the Google entry is
   # measured, and logs what it measures.
   cat > "$W/bin/du" <<EOF
@@ -214,19 +229,19 @@ EOF
   # The race was exercised: Google did not exist when the known entries were measured.
   check eval 'grep -q -- "$trig" "$W/du.log" && ! grep -q "/Google" "$W/du.log"'
   check [ -s "$G/AS/LocalHistory/a" ]
-  check [ ! -e "$T/.cache/unknownapp" ]
-  [ $os = mac ] && check [ ! -e "$T/Library/Caches/unknownapp" ]
+  check [ -s "$T/.cache/unknownapp"/a ]   # review: a does not select it
+  [ $os = mac ] && check [ -s "$T/Library/Caches/unknownapp"/a ]   # review: a does not select it
 done
 
 CASE="mac: a known dir listed under another case"; T=$(nd)
 # APFS ignores case: ~/Library/Caches/google is the Google dir (Local History).
-mk "$T/Library/Caches/google/AS/LocalHistory"; mk "$T/Library/Caches/unknownapp"
+mk "$T/Library/Caches/google/AS/LocalHistory"; tmk "$T/Library/Caches/unknownapp"
 out=$(cd "$T" && all 'y\nayy\n' HOME=$T CB_OS=mac "$CB" -q -m 1)
 check [ -s "$T/Library/Caches/google/AS/LocalHistory/a" ]
-check [ ! -e "$T/Library/Caches/unknownapp" ]
+check [ -s "$T/Library/Caches/unknownapp"/a ]   # review: a does not select it
 
 CASE="-t and the report under parents that point outside"; T=$(nd); O=$(nd)
-mk "$O/c/unknownapp"; ln -s "$O/c" "$T/.cache"; mk "$O/npm/_logs"; ln -s "$O/npm" "$T/.npm"
+tmk "$O/c/unknownapp"; ln -s "$O/c" "$T/.cache"; mk "$O/npm/_logs"; ln -s "$O/npm" "$T/.npm"
 mk "$O/tf/plugin-cache/p"; ln -s "$O/tf" "$T/.terraform.d"; mk "$T/.gradle/caches"
 tsv=$(cd "$T" && HOME=$T CB_OS=linux PATH=$P "$CB" -t -m 1)
 check eval '[ "$(printf "%s\n" "$tsv" | awk -F"\t" "\$3==\"delete\"||\$3==\"empty\"" | cut -f4)" = "$T/.gradle/caches" ]'
@@ -240,6 +255,8 @@ check eval 'printf "%s\n" "$out" | grep -q -- "-> rm -rf ~/.gradle/caches"'
 CASE="Other items names"; T=$(nd)
 mk "$T/.cache/tool " 5000000; mkdir -p "$T/.cache/tool"; echo keep > "$T/.cache/tool/keep"
 mk "$T/.cache/.hidden"; mk "$T/.cache/tab	name"
+# Only a child that marks itself a cache is offered (as review): tag them all.
+for d in "tool " .hidden "tab	name"; do printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$T/.cache/$d/CACHEDIR.TAG"; done
 tsv=$(cd "$T" && HOME=$T CB_OS=linux PATH=$P "$CB" -t -m 1)
 kb=$(printf '%s\n' "$tsv" | awk -F'\t' -v t="$T/.cache/tool " '$4==t {print $1}')
 check [ "${kb:-0}" -ge 4800 ]
@@ -248,9 +265,10 @@ check eval 'printf "%s\n" "$tsv" | awk -F"\t" -v t="$T/.cache/.hidden" "\$4==t" 
 check eval '! printf "%s\n" "$tsv" | grep -q "tab"'
 out=$(cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 PATH=$P "$CB" -q -m 1 2>&1)
 line=$(printf '%s\n' "$out" | grep -F -- '-> rm -rf ~/' | grep -F 'tool' | head -1)
-got=$(cd "$T" && HOME=$T bash --norc -c "printf '%s\n' ${line#*-> rm -rf }" 2>&1)
+pasted=${line#*-> rm -rf }; pasted=${pasted%  (*}   # the note after the command
+got=$(cd "$T" && HOME=$T bash --norc -c "printf '%s\n' $pasted" 2>&1)
 check [ "$got" = "$T/.cache/tool " ]
-out=$(cd "$T" && all 'y\nayy\n' HOME=$T CB_OS=linux "$CB" -q -m 1)
+out=$(cd "$T" && all 'y\n  yy\n' HOME=$T CB_OS=linux "$CB" -q -m 1)   # review rows: a does not select them
 check [ ! -e "$T/.cache/tool " ]
 check [ ! -e "$T/.cache/.hidden" ]
 check [ -s "$T/.cache/tool/keep" ]

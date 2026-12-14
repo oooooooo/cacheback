@@ -56,9 +56,14 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
    no control characters or `|`; otherwise a `cacheback: HOME ...` line on
    stderr and exit 1), then path variables: `H` (`HOME` without a trailing slash),
    `HP` (its physical path), `L=~/Library`, `AS=~/Library/Application
-   Support`, and `C=$XDG_CACHE_HOME` only if its physical path is strictly
-   inside `$HP` and not in `~/Library` other than `~/Library/Caches` (else
-   `~/.cache`, and the report says so). `phys` resolves paths; it keeps a
+   Support`, and `C=$XDG_CACHE_HOME` only if its physical path passes
+   `cachedir_ok`: strictly inside `$HP`, not in `~/Library` other than
+   `~/Library/Caches`, not in a user dir (`~/Documents`, `~/Desktop`, ...)
+   and not a parent of `~/.local/share`, `~/.config`, `~/.ssh` or the XDG
+   data, config and state dirs; compared case-insensitively on macOS (else
+   `~/.cache`, and the report says so). `~/.cache` is checked the same way:
+   a link to `~` is not broken down, and one to `~/Library/Caches` is listed
+   once (`C_IS_LC`). `phys` resolves paths; it keeps a
    name that ends in a newline intact.
 3. Target lists as heredocs, one entry per line:
    `path|description|cleanup hint`
@@ -67,8 +72,10 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
 4. **Known caches** section (threshold-based), then the children of
    `~/Library/Caches` and/or `~/.cache` not already listed there ("Other
    items"), then Docker: reclaimable size per type from `docker system df`
-   (no prune commands), then stopped containers and images that no container
-   uses, one row each, oldest first (`docker_items`). Running containers and
+   (no prune commands, in its rows or in Known caches hints), then stopped
+   containers and images that no container uses, one row each, oldest first
+   (`docker_items`). A tagged image with no `RepoDigests` (committed, loaded
+   or built here, maybe the only copy) is listed with a note and no record. Running containers and
    images used by any container (also as an image mount) are never listed;
    images are listed only if every container could be read and no container
    mounts an image by tag (the engine keeps the ID it resolved then). The
@@ -79,12 +86,19 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
    is offered only if it shows it is one (`isbuilt`, on its physical path):
    the project file it is built from is next to it (`node_modules` with
    `package.json`, `deno.json(c)` or `pnpm-workspace.yaml`; `target` with
-   `Cargo.toml`, `pom.xml` or `build.sbt`; `.gradle`, `.dart_tool`, `Pods`,
+   `pom.xml` or `build.sbt`, while Cargo's must hold its `CACHEDIR.TAG`, as a
+   `target` next to `Cargo.toml` may not be Cargo's when `target-dir` moved
+   it; `.gradle`, `.dart_tool`, `Pods`,
    `.next`, `.turbo`, `.parcel-cache` likewise), or it marks itself (a
    `CACHEDIR.TAG` with the standard signature, read as a regular file:
    `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, a moved `target`;
    `pyvenv.cfg` in `.venv`; only `*.pyc` and `.DS_Store` in `__pycache__`).
-   Nothing in an app bundle (`*.app` with `Contents/Info.plist`) or an npm
+   A build output that git tracks a file in (`tracked`: a vendored
+   `node_modules` or `Pods`) is not offered; nor is one inside a repository
+   that cannot be checked (no `git`, which the report notes, or `git
+   ls-files` fails there). The repository is found as git finds it (a `.git`
+   file, or a `.git` dir with `HEAD`), and `GIT_DIR` and the like are unset
+   for the call. Nothing in an app bundle (`*.app` with `Contents/Info.plist`) or an npm
    prefix (`X/lib/node_modules` without `X/lib/package.json`) is offered,
    also above the root and case-insensitively on macOS (`installed`): an
    Electron app ships `package.json` next to its `node_modules`. A `target`
@@ -117,7 +131,11 @@ CB_OS=linux ./cacheback     # force the Linux branch (smoke test on a Mac)
    full.
 6. Largest directories (skipped with `-q`), then notes (Full Disk Access,
    sudo, WSL VHDX).
-7. The delete prompt and checklist. `s` sorts rows by the date they were
+7. The delete prompt and checklist. Rows of level `review` come after the
+   caches and build outputs (`NC` rows), under a heading that names the risk
+   of each kind present (`REVN`); `a` selects only the rows before `NC`, and
+   the confirmation lists review rows under their own heading. Labels and
+   commands are shown with control characters as `?`. `s` sorts rows by the date they were
    emitted with (`labeldate`: after `, modified` in project labels, after
    ` - ` in Docker labels; not a date in a path or name), oldest first and
    undated last, or by size; dates get their own column so a cut label
@@ -182,7 +200,8 @@ is for scripts and tests. The checklist skips an action it does not know (a
 record from an older version that called them `rm`, `rmc`, `cmd`).
 
 - Known caches: `cache_kind` classifies the hint (`cache_emit` uses it).
-  `rm -rf <same path>[ ...]` → `delete`, `find <path> -mindepth 1 -delete` →
+  `rm -rf <same path>` exactly → `delete` (a caveat after it, such as
+  `(if unused)`, means a check by hand: use a descriptive hint instead), `find <path> -mindepth 1 -delete` →
   `empty`
   (not `rm -rf <path>/*`: `*` skips hidden entries, which `remove` deletes and
   the size counts; the label reads `<path> (contents)`), an exact match
@@ -195,16 +214,24 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   that every tag still names the measured image ID. Never `-f`. Tags must
   match `[A-Za-z0-9._/:@ -]`. Dates: `last ran` (`FinishedAt`), `tagged`
   (`Metadata.LastTagTime`, which re-tagging or re-pulling resets), `built`.
-- "Other items" rows: `delete`, level `review`; the loop counts to 15 itself (not
+- "Other items" rows are listed, but a record (`delete`, level `review`) and
+  an `rm` command come only with a `CACHEDIR.TAG` (`cachetag`): an unknown
+  dir is not known to be regenerable (`~/.cache/R` holds what renv projects
+  link to, `coursier` installed JDKs). The loop counts to 15 itself (not
   `head`), so only rows that were shown are recorded even when SIGPIPE is
-  ignored. A child of a cache dir that
-  holds data which cannot be regenerated (e.g. JetBrains Local History) must get
-  its own Known caches entry so it is not offered as an "Other items" `delete`.
-  Every existing known path is skipped there, whatever its size.
+  ignored. Every existing known path is skipped there, whatever its size.
+- Trash (`~/.local/share/Trash`) and `~/Library/Logs` are `empty` records of
+  level `review` (`cache_emit`): often cleared, but not caches.
+- `-p` drops a build output that git tracks a file in (`tracked`), or that
+  holds a repository (`.git`, `.hg`, `.svn`, `.jj`) or a tool dir
+  (`holdswork`).
 - `delete` / `empty` records are emitted only if the parent dir resolves
   inside the physical home dir, and `remove` checks that again from inside the parent
   right before deleting (for `empty`, the target must resolve to exactly that
-  parent's child), so a dir swapped for a symlink is not followed. "Other
+  parent's child), so a dir swapped for a symlink is not followed. The
+  checklist also records where each parent resolved when it was loaded
+  (`R_PP`): a link moved since, even inside the home dir, is skipped
+  ("now resolves elsewhere"). "Other
   items" of a dir that resolves outside the home dir are not listed, and
   Known caches rows there show no `rm` command. On macOS, names are matched
   case-insensitively against the known entries.
@@ -213,8 +240,8 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   restored for the prompt; `stty` state is saved and restored on exit (bash 3.2
   can leave `-echo` after a trap in `read -s`).
 - Known caches print one line per item, the cleanup hint in place of the
-  description (the description is used only in `-t` labels). "Other items"
-  rows get `rm -rf <qpath>`; each child is measured by its own path (names
+  description (the description is used only in `-t` labels). Tagged "Other
+  items" rows get `rm -rf <qpath>`; each child is measured by its own path (names
   with a tab or newline are skipped).
 
 ## Compatibility constraints
@@ -236,8 +263,8 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   so `-t` gives no records. `tests/test_cli_errors.sh` covers each one.
 - Every external command the script needs is in the check near the top
   (`required commands not found`); add a new one there. `stty` is not (the
-  checklist copes without it), nor `docker` and the tools that `run` records
-  call. `tests/test_missing_tools.sh` runs every path with only those
+  checklist copes without it), nor `git` (without it `-p` offers nothing in a
+  repository), nor `docker` and the tools that `run` records call. `tests/test_missing_tools.sh` runs every path with only those
   commands. The README does not list requirements: a missing command is named
   at run time.
 - Use the `DU`/`DF` wrappers (`command du`, `command df`): the author's
@@ -256,7 +283,7 @@ record from an older version that called them `rm`, `rmc`, `cmd`).
   a literal `~` in `${var/pat/~}`). "Other items" and project commands use
   `qpath`: `~/` plus the single-quoted rest (`"~/..."` does not expand; `%q`
   leaves `#`, a zsh glob). Record TARGETs keep full paths. `run` records are
-  run with `bash -c` by the delete checklist. `emit` drops records whose fields
+  run with `bash -c` in `/` by the delete checklist. `emit` drops records whose fields
   contain a tab or newline.
 - `shopt -u patsub_replacement` at the top: bash 5.2 otherwise rewrites `&` and
   `\` in the replacement of `${var//pat/rep}`.
@@ -348,20 +375,27 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
   - [x] `-p` matched names only: `~/Applications/*.app`, Homebrew and
         `src/docs/target` (no project marker) were offered. Marker gating
         (`tests/test_project_markers.sh`).
-  - [ ] A `node_modules` or `Pods` committed to git (vendored, maybe with
+  - [x] A `node_modules` or `Pods` committed to git (vendored, maybe with
         local edits) passes marker gating; it is not re-downloadable.
-        Excluding candidates that hold tracked files needs `git`.
-  - [ ] `run` records run in the caller's directory and are not bound to the
-        measured path (`npm_config_cache`, `.npmrc`, Yarn Berry project
-        cache, NuGet `all`); dedup by command hides the other paths.
+        `tracked` drops it (`tests/test_project_tracked.sh`).
+  - [x] `run` records ran in the caller's directory: in a Yarn Berry project
+        `yarn cache clean` removes its `.yarn/cache`, and a project's `.npmrc`
+        or `uv.toml` moves the cache. They now run in `/`
+        (`tests/test_interactive.sh`).
+  - [ ] `run` records are still not bound to the measured path: an
+        environment variable or `~/.npmrc` can move the cache a command
+        cleans (`npm_config_cache`), NuGet `all` clears more than the row
+        shows, and dedup by command hides the other paths. Each still cleans
+        only a cache, so the size, not the deletion, can be wrong.
   - [x] Printed Docker commands `docker volume prune -a` and
         `docker container prune` can delete database volumes and container
         data (not emitted as records). Replaced by per-item listing of
         stopped containers and unused images.
-  - [ ] `~/.m2/repository` as a whole can hold locally installed artifacts
+  - [x] `~/.m2/repository` as a whole can hold locally installed artifacts
         that are not re-downloadable.
-  - [ ] Playwright/Puppeteer `delete` ignores "(if unused)"; they are browser
-        builds pinned per tool version.
+  - [x] Playwright/Puppeteer `delete` ignores "(if unused)"; they are browser
+        builds pinned per tool version. All three now get a descriptive
+        hint and no record (`tests/test_conditional_caches.sh`).
   - [x] `empty` (then `rmc`) deletes hidden entries while the confirmation
         shows `/*`.
   - [x] `-t` emits `delete` records outside `$HOME` (`emit` drops them;
@@ -373,7 +407,25 @@ Run on real WSL2 (Ubuntu) as well as macOS before publishing.
   - [ ] Case folding is ASCII only (`LC_ALL=C`): a root or tool variable
         typed in another non-ASCII case than the disk spells it (or NFC vs
         NFD) misses the tool-dir match. Comparing by device and inode
-        (`-ef`) would catch both (not reproduced).
+        (`-ef`) would catch both. `tests/test_tool_dirs_unicode.sh`
+        reproduces it where the filesystem treats both spellings as one
+        name (APFS); elsewhere it is skipped. Fix once it fails on a Mac.
+- [x] Wrong deletions found by Codex (codex-kwc) and Claude Code on
+      2026-12-13, fixed with tests: `XDG_CACHE_HOME=~/Documents` (or `~/.local`,
+      `~/.config`) and `~/.cache -> ~` broke user data down into "Other
+      items"; macOS `~/.cache -> ~/Library/Caches` offered JetBrains Local
+      History; unknown children of the cache dir (`R`, `coursier`, `Cypress`,
+      `deno`) were offered; Trash and Logs were `cache`; a repository or a tool
+      dir inside a `-p` output, and a `target` next to `Cargo.toml` that was not
+      Cargo's, were offered; a parent link moved inside `~` after the scan;
+      `a` selected review rows; tagged images no registry has were offered;
+      `docker system prune -a --volumes` and `docker buildx prune` hints; a
+      project outside `~` printed `rm`; a carriage return in a name reached
+      the terminal; a relative `DOCKER_CONFIG` changed meaning in `/`.
+- [ ] Not fixed from that review: a writable mount inside a candidate is
+      deleted through (`rm -rf` crosses mounts; not reproduced); the report
+      prints `docker rmi <tags>` without the tag check the checklist runs;
+      `workspaceStorage`'s hint.
 - [ ] Ideas not implemented yet (from a Codex review): `$TMPDIR` /
       `DARWIN_USER_CACHE_DIR` on macOS, Docker buildx builders
       (`docker buildx du`).

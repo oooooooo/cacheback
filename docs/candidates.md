@@ -114,7 +114,7 @@ which version is still in use cannot be detected reliably. Kept for reference.
 | 12 | both | Corepack pnpm/yarn binaries `${COREPACK_HOME:-~/.cache/node/corepack}` | Mole |
 | 11 | both | Codex runtimes `~/.cache/codex-runtimes` | Mole |
 | 21 | both | `~/.sbt/boot`, `~/.stack/programs` (GHC), `~/.mix/archives` | Mole |
-| 55 | both | Playwright/Puppeteer/Cypress/Selenium browser builds (pinned per tool version; cacheback still lists Playwright/Puppeteer, see AGENTS.md TODO) | review 2026-11-20 |
+| 55 | both | Playwright/Puppeteer/Cypress/Selenium browser builds (pinned per tool version; cacheback shows Playwright/Puppeteer with a hint, never as a record) | review 2026-11-20 |
 <!-- markdownlint-enable MD013 -->
 
 ## C. Project artifact dir names (`-p`)

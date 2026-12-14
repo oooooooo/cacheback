@@ -42,8 +42,8 @@ out=$(run "$(printf 'j%.0s' $(seq 1 29))$(printf ' %.0s' $(seq 1 5))kkka"); a2=$
 last=${out##*cacheback  }
 chk() { printf '%s\n' "$last" | grep -Eq -- "$1" || { echo "FAIL: last frame lacks: $1"; fail=1; }; }
 chk "^30 selected, $H30   \\(27/30\\)"
-chk "^  \\[x\\] $(col "${K[31]}")  \\[project\\] $D~/src/p31/node_modules - then npm/pnpm/"   # the date column cuts the rest
-chk "^> \\[x\\] $(col "${K[14]}")  \\[project\\] $D~/src/p14/node_modules "
+chk "^  \\[x\\] $(col "${K[31]}")  $D~/src/p31/node_modules - then npm/pnpm/"   # the date column cuts the rest
+chk "^> \\[x\\] $(col "${K[14]}")  $D~/src/p14/node_modules "
 # The cursor wraps: up or k on the first row goes to the last one (p11, scrolled into view), down
 # or j on the last row goes back to the first (p40).
 frames() { printf '%s\n' "$1" | grep -o 'cacheback  [0-9]* selected, [^ ]*   ([0-9]*/30)' | sed 's/.*(//; s/)$//' | uniq | paste -sd' ' -; }
@@ -51,7 +51,7 @@ for keys in 'k' '\033[A'; do
   out=$(run "$keys")
   [ "$(frames "$out")" = "1/30 30/30" ] || { echo "FAIL: $keys on the first row: $(frames "$out")"; fail=1; }
   last=${out##*cacheback  }
-  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[11]}")  \\[project\\] $D~/src/p11/node_modules " ||
+  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[11]}")  $D~/src/p11/node_modules " ||
     { echo "FAIL: $keys on the first row: the last row p11 is not under the cursor"; fail=1; }
   # The window scrolled to the end: the 21 rows p31..p11, no p32.
   printf '%s\n' "$last" | grep -q 'p31/node_modules' && ! printf '%s\n' "$last" | grep -q 'p32/node_modules' ||
@@ -61,7 +61,7 @@ for keys in 'j' '\033[B'; do
   out=$(run "k$keys")
   [ "$(frames "$out")" = "1/30 30/30 1/30" ] || { echo "FAIL: $keys on the last row: $(frames "$out")"; fail=1; }
   last=${out##*cacheback  }
-  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[40]}")  \\[project\\] $D~/src/p40/node_modules " ||
+  printf '%s\n' "$last" | grep -Eq "^> \\[ \\] $(col "${K[40]}")  $D~/src/p40/node_modules " ||
     { echo "FAIL: $keys on the last row: the first row p40 is not under the cursor"; fail=1; }
   printf '%s\n' "$last" | grep -q 'p20/node_modules' && ! printf '%s\n' "$last" | grep -q 'p19/node_modules' ||
     { echo "FAIL: $keys on the last row: the window does not show p40..p20"; fail=1; }

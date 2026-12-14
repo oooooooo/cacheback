@@ -20,7 +20,7 @@ H=$T/home; S=$H/src
 mk "$S/app/node_modules"; echo '{}' > "$S/app/package.json"                # offered by both
 mk "$S/my docs/target"; : > "$S/my docs/notes.md"                         # dropped: nothing next to it
 mk "$S/mono/packages/x/node_modules"; echo '{}' > "$S/mono/package.json"  # dropped: package.json is 2 up
-mk "$S/vend/node_modules"; echo '{}' > "$S/vend/package.json"             # offered, but tracked by git
+mk "$S/vend/node_modules"; echo '{}' > "$S/vend/package.json"             # tracked by git: dropped
 # The developer's git config (signing, hooks, templates) stays out of the fixture.
 g() { HOME=$H GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c commit.gpgsign=false -c user.name=t \
   -c user.email=t@example.invalid "$@"; }
@@ -32,13 +32,14 @@ rc() { printf '%s\n' "$out" | tail -1 | grep -qx "rc=$1"; }
 
 CASE="against c3f97cc"
 out=$(run -b c3f97cc "$S")
-check eval 'printf "%s\n" "$out" | grep -qx "FAIL  -p offers a dir that git tracks: ~/src/vend/node_modules"'
+check eval 'printf "%s\n" "$out" | grep -qx "INFO  no longer offered: ~/src/vend/node_modules (next to it: package.json)"'
+check eval '! printf "%s\n" "$out" | grep -q "^FAIL"'
 check eval 'printf "%s\n" "$out" | grep -qx "INFO  no longer offered: ~/src/my docs/target (next to it: none)"'
 check eval 'printf "%s\n" "$out" | grep -qx "INFO  no longer offered: ~/src/mono/packages/x/node_modules (next to it: none)"'
 check eval '! printf "%s\n" "$out" | grep -q "src/app/node_modules"'   # unchanged rows are not listed
 check eval '! printf "%s\n" "$out" | grep -q "newly offered"'
 check eval 'printf "%s\n" "$out" | grep -q "^compared with c3f97cc"'   # the reader knows what was compared
-check rc 1
+check rc 0
 
 CASE="a dir dropped with a project file of another kind next to it names that file"
 mk "$S/jst/target"; echo '{}' > "$S/jst/package.json"
@@ -46,10 +47,18 @@ out=$(run -b c3f97cc "$S")
 check eval 'printf "%s\n" "$out" | grep -qx "INFO  no longer offered: ~/src/jst/target (next to it: package.json)"'
 rm -rf "$S/jst"
 
-CASE="no base commit in this clone (shallow): not compared, the git check still runs"
+CASE="no base commit in this clone (shallow): not compared"
 out=$(run -b 0000000 "$S")
 check eval 'printf "%s\n" "$out" | grep -qx "SKIP  not compared: no commit 0000000 in this clone"'
 check eval '! printf "%s\n" "$out" | grep -q "^INFO"'
+check rc 0
+
+# cacheback drops tracked dirs itself; a copy without that check shows the review still catches one.
+CASE="a cacheback that offers a dir git tracks: FAIL, exit 1"
+mkdir -p "$T/r/tests"; cp "$PR" "$T/r/tests/"
+sed 's/tracked "\$pp" || holdswork/holdswork/' "$R/cacheback" > "$T/r/cacheback"; chmod +x "$T/r/cacheback"
+grep -q 'tracked "$pp"' "$T/r/cacheback" && { echo "FAIL: the copy without the git check was not made"; fail=1; }
+out=$(PR=$T/r/tests/p_review.sh run -o "$R/cacheback" "$S")
 check eval 'printf "%s\n" "$out" | grep -qx "FAIL  -p offers a dir that git tracks: ~/src/vend/node_modules"'
 check rc 1
 

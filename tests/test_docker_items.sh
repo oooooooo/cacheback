@@ -17,7 +17,7 @@ mkdir -p "$T/bin"
 id() { printf '%s%s' "$1" "$(printf '%064d' 0 | cut -c$((${#1} + 1))-)"; }   # hex id padded to 64
 CO=$(id a01); CR=$(id b02); CN=$(id c03); CP=$(id d04); CS=$(id e05); CT=$(id f06)
 IPG=$(id 1a); ING=$(id 2b); IAL=$(id 3c); INO=$(id 4d); ITO=$(id 5e); IDA=$(id 6f); IMY=$(id 7a)
-IDE=$(id 8b); IAS=$(id 9c); IOL=$(id 0ab); CD=$(id 0aa); CM=$(id 0bb); CX=$(id 0cc)
+IDE=$(id 8b); IAS=$(id 9c); IOL=$(id 0ab); ISN=$(id 0dd); CD=$(id 0aa); CM=$(id 0bb); CX=$(id 0cc)
 # Containers: Id|Name|Config.Image|Image|Status|StartedAt|FinishedAt|Created|SizeRw|image mounts
 # (shuffled; creation order disagrees with last-run order). "retag" was created from myapp:old,
 # which now carries another tag: only the image ID ties it to its image. "a01000000000" is named
@@ -33,19 +33,20 @@ $CD|/a01000000000|alpine:3|sha256:$IAL|exited|2026-01-01T00:00:00Z|2026-01-02T00
 $CM|/mnt|nginx:1|sha256:$ING|running|2026-11-19T00:00:00Z|0001-01-01T00:00:00Z|2026-11-19T00:00:00Z|0|sha256:$IAS 
 $CX|/leaving|nginx:1|sha256:$ING|removing|2024-01-01T00:00:00Z|2024-01-02T00:00:00Z|2024-01-01T00:00:00Z|4000
 C
-# Images: Id|RepoTags (space-separated)|Metadata.LastTagTime|Created|Size (shuffled; build
-# dates disagree with pull dates).
+# Images: Id|RepoTags (space-separated)|Metadata.LastTagTime|Created|Size|len RepoDigests (shuffled;
+# build dates disagree with pull dates). mydb:snapshot has no digest: committed here, no registry has it.
 cat > "$T/images" <<I
-sha256:$ITO|ghcr.io/x/tool:2.0|2026-11-10T00:00:00Z|2020-01-01T00:00:00Z|3000000000
-sha256:$IPG|postgres:15|2025-01-01T00:00:00Z|2024-12-01T00:00:00Z|400000000
-sha256:$INO|node:18 node:lts-old|2024-05-06T00:00:00Z|2026-04-01T00:00:00Z|1100000000
-sha256:$ING|nginx:1|2026-11-18T00:00:00Z|2026-10-01T00:00:00Z|190000000
-sha256:$IDA||0001-01-01T00:00:00Z|2023-07-08T00:00:00Z|50000000
-sha256:$IAL|alpine:3|2026-03-04T00:00:00Z|2026-02-01T00:00:00Z|8000000
-sha256:$IMY|myapp:new|2024-01-15T00:00:00Z|2024-01-10T00:00:00Z|60000000
-sha256:$IDE|6f0000000000:latest|2026-02-02T00:00:00Z|2026-02-01T00:00:00Z|1000000
-sha256:$IAS|assets:v1 assets:latest|2022-01-01T00:00:00Z|2022-01-01T00:00:00Z|90000000
-sha256:$IOL|oldtag:1|0001-01-01T00:00:00Z|2021-05-05T00:00:00Z|2000000
+sha256:$ITO|ghcr.io/x/tool:2.0|2026-11-10T00:00:00Z|2020-01-01T00:00:00Z|3000000000|1
+sha256:$IPG|postgres:15|2025-01-01T00:00:00Z|2024-12-01T00:00:00Z|400000000|1
+sha256:$INO|node:18 node:lts-old|2024-05-06T00:00:00Z|2026-04-01T00:00:00Z|1100000000|1
+sha256:$ING|nginx:1|2026-11-18T00:00:00Z|2026-10-01T00:00:00Z|190000000|1
+sha256:$IDA||0001-01-01T00:00:00Z|2023-07-08T00:00:00Z|50000000|1
+sha256:$IAL|alpine:3|2026-03-04T00:00:00Z|2026-02-01T00:00:00Z|8000000|1
+sha256:$IMY|myapp:new|2024-01-15T00:00:00Z|2024-01-10T00:00:00Z|60000000|1
+sha256:$IDE|6f0000000000:latest|2026-02-02T00:00:00Z|2026-02-01T00:00:00Z|1000000|1
+sha256:$IAS|assets:v1 assets:latest|2022-01-01T00:00:00Z|2022-01-01T00:00:00Z|90000000|1
+sha256:$IOL|oldtag:1|0001-01-01T00:00:00Z|2021-05-05T00:00:00Z|2000000|1
+sha256:$ISN|mydb:snapshot|2023-03-03T00:00:00Z|2023-03-03T00:00:00Z|70000000|0
 I
 # The stub follows the CLI contract: listing needs -a/-q/--no-trunc, inspect needs --size for
 # containers and the exact --format templates below (fields are printed in that order), and
@@ -74,7 +75,7 @@ fmt() { local p=""; for a in "$@"; do [ "$p" = --format ] && { printf '%s' "$a";
 # Containers need .ID: with .Id the CLI falls back to the JSON map, where a container without
 # mounts has no HostConfig.Mounts and the template fails (checked on Docker 29).
 CFMT='{{.ID}}|{{.Name}}|{{.Config.Image}}|{{.Image}}|{{.State.Status}}|{{.State.StartedAt}}|{{.State.FinishedAt}}|{{.Created}}|{{.SizeRw}}|{{range .HostConfig.Mounts}}{{if eq .Type "image"}}{{.Source}} {{end}}{{end}}'
-IFMT='{{.Id}}|{{join .RepoTags " "}}|{{.Metadata.LastTagTime}}|{{.Created}}|{{.Size}}'
+IFMT='{{.Id}}|{{join .RepoTags " "}}|{{.Metadata.LastTagTime}}|{{.Created}}|{{.Size}}|{{len .RepoDigests}}'
 
 case "$1 $2" in
   "info "*) exit 0 ;;
@@ -133,11 +134,14 @@ check eval 'printf "%s\n" "$sec" | grep -Eq "^ +2\.8G  ghcr\.io/x/tool:2\.0, tag
 check eval 'printf "%s\n" "$sec" | grep -Eq "^ +48M  <none>, built 2023-07-08 +-> docker rmi --no-prune sha256:$IDA$"'
 check eval 'printf "%s\n" "$sec" | grep -Eq "^ +2M  oldtag:1, built 2021-05-05 +-> docker rmi --no-prune oldtag:1$"'
 check eval '! printf "%s\n" "$sec" | grep -Eq "postgres|nginx|alpine|myapp|assets"'
+# No registry has it (no digest): shown with why, but no command to paste and no record.
+check eval 'printf "%s\n" "$sec" | grep -Eq "^ +67M  mydb:snapshot, tagged 2023-03-03  \(local only: no registry has it; docker save keeps a copy\)$"'
 check [ "$(printf '%s\n' "$sec" | grep -c 'ghcr.io/x/tool:2.0')" -eq 1 ]
 check eval '[ "$(line "$sec" "<none>")" -lt "$(line "$sec" node:18)" ] && [ "$(line "$sec" node:18)" -lt "$(line "$sec" tool:2.0)" ]'
 
 CASE="-t"
 r=$(recs)
+check eval '! printf "%s\n" "$r" | grep -q mydb'
 check [ "$(printf '%s\n' "$r" | grep -c .)" -eq 9 ]
 check [ "$(printf '%s\n' "$r" | cut -f4 | sort -u | grep -c .)" -eq 9 ]
 check eval 'printf "%s\n" "$r" | grep -qx "3	review	run	docker rm $CD	a01000000000 (alpine:3) - last ran 2026-01-02"'
@@ -152,7 +156,7 @@ check eval '! printf "%s\n" "$r" | awk -F"\t" "NF!=5" | grep -q .'
 
 CASE="s sorts containers and images by their date, oldest first"
 out=$(printf 'y\nsq' | (cd "$H" && CB_ASSUME_TTY=1 HOME=$H CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q 2>&1))
-order=$(printf '%s\n' "${out##*cacheback  }" | sed -nE 's/^..\[.\] .*\[review\] +([0-9]{4}-[0-9]{2}-[0-9]{2} +)?([^ ]+) .*/\2/p' | tr '\n' ' ')
+order=$(printf '%s\n' "${out##*cacheback  }" | sed -nE 's/^..\[.\] +[^ ]+  +([0-9]{4}-[0-9]{2}-[0-9]{2} +)?([^ ]+) .*/\2/p' | tr '\n' ' ')
 check eval '[ "$order" = "oldtag:1 <none> retag node:18 olddb a01000000000 6f0000000000:latest neverrun ghcr.io/x/tool:2.0 " ]'
 
 CASE="pick a container, a tagged image and an untagged one"

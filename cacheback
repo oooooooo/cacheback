@@ -101,31 +101,54 @@ inside_home() { # dir: true when it resolves inside the physical home dir (or is
 }
 L=$H/Library
 AS="$L/Application Support"
-# XDG_CACHE_HOME's children are offered as "Other items", so it must be a cache dir inside
-# $HOME: not $HOME itself (~/Documents would be offered), not in ~/Library other than
-# ~/Library/Caches (iCloud Drive, Messages), not elsewhere, also through a symlink.
+# The cache dir's children are listed as "Other items", so it must be a cache dir inside $HOME:
+# not $HOME itself, not user data or a parent of it (~/Documents, ~/.local/share, ~/.config),
+# not in ~/Library other than ~/Library/Caches (iCloud Drive, Messages), not elsewhere, also
+# through a symlink (~/.cache -> ~). This holds for ~/.cache as much as for XDG_CACHE_HOME.
 # "|" would split the target lists; a relative value is invalid per the XDG spec.
-C=$H/.cache; XDG_NOTE=""; C_IS_LC=0
+LP=$(phys "$L") || LP=$HP/Library
+lc() { if [ "$OS" = mac ]; then lower "$1"; else printf '%s' "$1"; fi; }   # as compared here
+cachedir_ok() { # physical path -> true if its children may be listed as Other items
+  local x u v h l lc_; x=$(lc "$1"); h=$(lc "$HP"); l=$(lc "$LP"); lc_=$(lc "$LP/Caches")
+  case $x in ''|*'|'*) return 1 ;; "$h"/*) ;; *) return 1 ;; esac
+  case $x in "$lc_"|"$lc_/"*) return 0 ;; "$l"|"$l/"*) return 1 ;; esac
+  for u in Documents Desktop Downloads Pictures Music Videos Movies Public Templates; do
+    case $x/ in "$h/$(lc "$u")"/*) return 1 ;; esac
+  done
+  for u in "$HP/.local/share" "$HP/.local/state" "$HP/.config" "$HP/.ssh" "$HP/.gnupg" \
+      "${XDG_DATA_HOME:-}" "${XDG_CONFIG_HOME:-}" "${XDG_STATE_HOME:-}"; do
+    case $u in /*) v=$(phys "$u") || v=$u ;; *) continue ;; esac
+    case "$(lc "$v")"/ in "$x"/*) return 1 ;; esac
+  done
+}
+C=$H/.cache; XDG_NOTE=""; C_IS_LC=0; C_OK=1; x=""
 if [ -n "${XDG_CACHE_HOME:-}" ]; then
-  x=""
   # phys refuses control characters; "|" is checked on the resolved path, as a link may add it.
   case $XDG_CACHE_HOME in /*) x=$(phys "$XDG_CACHE_HOME") ;; esac
-  case $x in *'|'*) x="" ;; "$HP"/*) ;; *) x="" ;; esac
-  LP=$(phys "$L") || LP=$HP/Library
-  case $x in "$LP/Caches"|"$LP/Caches/"*) ;; "$LP"|"$LP/"*) x="" ;; esac
-  # Built on $H, so paths display as ~/...
-  [ "$x" = "$LP/Caches" ] && C_IS_LC=1   # the same dir as ~/Library/Caches: listed once
-  if [ -n "$x" ]; then C=$H/${x#"$HP"/}
-  else XDG_NOTE="XDG_CACHE_HOME (${XDG_CACHE_HOME//[[:cntrl:]]/?}) is ignored: not an existing dir inside your home outside ~/Library (except ~/Library/Caches); using ~/.cache."
+  if [ -n "$x" ] && cachedir_ok "$x"; then C=$H/${x#"$HP"/}   # built on $H: shown as ~/...
+  else
+    x=""
+    XDG_NOTE="XDG_CACHE_HOME (${XDG_CACHE_HOME//[[:cntrl:]]/?}) is ignored: not an existing cache dir inside your home (not ~, user data or ~/Library other than ~/Library/Caches); using ~/.cache."
   fi
 fi
+if [ -z "$x" ] && [ -e "$C" ] && { ! x=$(phys "$C") || ! cachedir_ok "$x"; }; then
+  C_OK=0; x=""
+  XDG_NOTE="${XDG_NOTE:+$XDG_NOTE }~/.cache is not broken down into Other items: it resolves to a dir that is not a cache dir."
+fi
+[ -n "$x" ] && [ "$(lc "$x")" = "$(lc "$LP/Caches")" ] && C_IS_LC=1   # ~/Library/Caches: listed once
 TILDE='~'
+# run records are run in /: a relative DOCKER_CONFIG there would name another dir, and so maybe
+# another context or daemon than the one the scan asked.
+case ${DOCKER_CONFIG:-} in ''|/*) ;; *) DOCKER_CONFIG=$PWD/$DOCKER_CONFIG; export DOCKER_CONFIG ;; esac
 
 # Bypass aliases/functions such as du=dust, df=duf.
 DU() { command du "$@"; }
 DF() { command df "$@"; }
 
 human() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if (k>=1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
+TAGSIG='Signature: 8a477f597d28d172789f06886806bc55'   # a CACHEDIR.TAG starts with it
+# A dir that declares itself a regenerable cache (Cargo target, pytest, uv): read as a regular file.
+cachetag() { [ -f "$1/CACHEDIR.TAG" ] && [ ! -L "$1/CACHEDIR.TAG" ] && [ "$(head -c 43 "$1/CACHEDIR.TAG" 2>/dev/null)" = "$TAGSIG" ]; }
 sizekb() { DU -sk "$1" 2>/dev/null | tail -1 | awk '{print $1}'; }
 short()  { local p=$1; echo "${p/#"$H"/$TILDE}"; }
 # Shell-safe word for printed and -t commands, bare when it is plain.
@@ -156,8 +179,9 @@ cmd() { printf '%s%s%s' "$C_CYN" "$1" "$C_RST"; }
 hdr() { printf '%s%s%s\n' "$C_BLD" "$1" "$C_RST"; }
 # One item: SIZE  TEXT -> CMD  (NOTE), with the same columns in every section.
 # CMD is colored as a runnable command, so anything else goes into NOTE.
-row() { # kb text [cmd] [note]
+row() { # kb text [cmd] [note]; control characters in a name are shown as ?
   local s; s=$(hsize "$1")
+  set -- "$1" "${2//[[:cntrl:]]/?}" "${3//[[:cntrl:]]/?}" "${4//[[:cntrl:]]/?}"
   if [ -n "${3:-}" ]; then printf "%s  %-55s -> %s%s\n" "$s" "$2" "$(cmd "$3")" "${4:+  ($4)}"
   else printf "%s  %s%s\n" "$s" "$2" "${4:+  ($4)}"; fi
 }
@@ -216,22 +240,26 @@ emit() {
 cache_kind() { # path hint -> delete | empty | run | (nothing: not offered for deletion)
   local sp qp; sp=$(short "$1"); qp=$(qpath "$1")
   case $2 in
-    "rm -rf $sp"|"rm -rf $sp "*|"rm -rf $qp"|"rm -rf $qp "*) echo delete ;;
+    # Exactly the path: a hint with a caveat after it ("(if unused)") needs a check made by hand.
+    "rm -rf $sp"|"rm -rf $qp") echo delete ;;
     "find $sp -mindepth 1 -delete") echo empty ;;
     "npm cache clean --force"|"npm cache npx rm --force"|"yarn cache clean"|"pnpm store prune"|\
     "bun pm cache rm"|\
     "uv cache clean"|"python -m pip cache purge"|"ccache --clear"|"go clean -modcache"|\
     "go clean -cache"|"dotnet nuget locals all --clear"|"composer clear-cache"|\
-    "pod cache clean --all"|"trivy clean --all"|"docker buildx prune")
+    "pod cache clean --all"|"trivy clean --all")
                                 echo run ;;
   esac
 }
 cache_emit() { # kb path desc hint
-  local sp; sp=$(short "$2")
+  local sp lv=cache; sp=$(short "$2")
+  # Not caches, though often cleared: files the user deleted (maybe the only copy), the record
+  # of a crash. Offered as review, apart from the caches.
+  case $2 in "$H/.local/share/Trash"|"$L/Logs") lv=review ;; esac
   case $(cache_kind "$2" "$4") in
-    delete) emit "$1" cache delete "$2" "$sp - $3" ;;
-    empty)  emit "$1" cache empty "$2" "$sp (contents) - $3" ;;
-    run)    emit "$1" cache run "$4" "$sp - $3: $4" ;;
+    delete) emit "$1" $lv delete "$2" "$sp - $3" ;;
+    empty)  emit "$1" $lv empty "$2" "$sp (contents) - $3" ;;
+    run)    emit "$1" $lv run "$4" "$sp - $3: $4" ;;
   esac
 }
 
@@ -250,7 +278,7 @@ $H/.local/share/cursor-agent/versions|Cursor Agent versions|~/.local/bin/cursor-
 $C|User cache dir (breakdown below)|review contents
 $C/Google|Android Studio caches (incl. Local History)|in the IDE: Help > Delete Leftover IDE Directories
 $C/node|Corepack pnpm/yarn (installed tools)|corepack cache clean removes them; they are re-downloaded
-$C/puppeteer|Puppeteer browsers|rm -rf $(qpath "$C/puppeteer") (if unused)
+$C/puppeteer|Puppeteer browsers|pinned per Puppeteer version: delete those no project uses
 $C/uv|uv cache|uv cache clean
 $C/pip|pip cache|python -m pip cache purge
 $C/pypoetry|Poetry cache|poetry cache clear PyPI --all (keep virtualenvs/)
@@ -264,7 +292,7 @@ $H/.cargo/registry|Cargo registry|cargo cache -a (cargo-cache) or rm -rf ~/.carg
 $H/go/pkg/mod|Go module cache|go clean -modcache
 $H/.gradle/caches|Gradle caches|rm -rf ~/.gradle/caches
 $H/.gradle/wrapper/dists|Gradle wrapper distributions|projects use the version in their gradle-wrapper.properties
-$H/.m2/repository|Maven repository|rm -rf ~/.m2/repository (re-downloaded)
+$H/.m2/repository|Maven repository|mvn install output is not re-downloaded: delete only what you can rebuild
 $H/.nuget/packages|NuGet packages|dotnet nuget locals all --clear
 $H/.local/share/NuGet|NuGet HTTP/plugin cache|dotnet nuget locals all --clear
 $H/.conda/pkgs|Conda package cache|conda clean --tarballs --index-cache --logfiles
@@ -297,7 +325,7 @@ $L/Caches/Google|Google app caches (Android Studio Local History)|in Android Stu
 $L/Caches/go-build|Go build cache|go clean -cache
 $L/Caches/aws|AWS CLI cache|rm -rf ~/Library/Caches/aws
 $L/Caches/trivy|Trivy vulnerability DB|trivy clean --all
-$L/Caches/ms-playwright|Playwright browsers|rm -rf ~/Library/Caches/ms-playwright (if unused)
+$L/Caches/ms-playwright|Playwright browsers|pinned per Playwright version: delete those no project uses
 $L/Caches/pip|pip cache|python -m pip cache purge
 $L/Caches/pypoetry|Poetry cache|poetry cache clear PyPI --all (keep virtualenvs/)
 $L/Caches/composer|Composer cache|composer clear-cache
@@ -315,7 +343,7 @@ $L/Developer/Xcode/Archives|Xcode archives|delete unneeded ones in Xcode Organiz
 $L/Developer/Xcode/iOS DeviceSupport|iOS DeviceSupport|device symbols; Xcode copies them again when that device connects
 $L/Developer/CoreSimulator/Devices|iOS simulators|Xcode > Window > Devices and Simulators (deletes the app data too)
 $L/Developer/CoreSimulator/Caches|Simulator caches|rm -rf ~/Library/Developer/CoreSimulator/Caches
-$L/Containers/com.docker.docker|Docker Desktop disk|docker system prune -a --volumes (removes images)
+$L/Containers/com.docker.docker|Docker Desktop disk|docker system df shows what it holds
 $AS/Code/Cache|VS Code cache|quit VS Code, then delete
 $AS/Code/CachedData|VS Code cache|quit VS Code, then delete
 $AS/Code/CachedExtensionVSIXs|VS Code extension downloads|rm -rf it
@@ -336,7 +364,7 @@ $C/yarn|Yarn cache|yarn cache clean
 $C/Homebrew|Homebrew cache|rm -rf $(qpath "$C/Homebrew")
 $C/go-build|Go build cache|go clean -cache
 $C/trivy|Trivy vulnerability DB|trivy clean --all
-$C/ms-playwright|Playwright browsers|rm -rf $(qpath "$C/ms-playwright") (if unused)
+$C/ms-playwright|Playwright browsers|pinned per Playwright version: delete those no project uses
 $C/composer|Composer cache|composer clear-cache
 $C/JetBrains|JetBrains caches (incl. Local History)|in the IDE: Help > Delete Leftover IDE Directories
 $C/mozilla|Firefox cache|quit Firefox, then delete
@@ -345,12 +373,12 @@ $H/Android/Sdk|Android SDK|Android Studio > Settings > Languages & Frameworks > 
 $H/.vscode-server|VS Code Server (WSL/remote)|server builds and extensions; manage them from VS Code
 $H/.vscode-server/extensions|VS Code Server extensions|uninstall unused extensions
 $H/.cursor-server|Cursor Server (WSL/remote)|server builds and extensions; manage them from Cursor
-$H/.local/share/docker|Rootless Docker data|docker system prune -a --volumes (removes images)
-$H/.docker|Docker config / buildx|docker buildx prune
+$H/.local/share/docker|Rootless Docker data|docker system df shows what it holds
+$H/.docker|Docker config / buildx|docker buildx du shows the build cache of the current builder
 $H/snap|Snap user data|remove unused snaps
 /var/cache/apt|apt package cache|sudo apt clean
 /var/log/journal|systemd journal|sudo journalctl --vacuum-size=200M
-/var/lib/docker|Docker data (accurate with sudo)|docker system prune -a --volumes (removes images)
+/var/lib/docker|Docker data (accurate with sudo)|docker system df shows what it holds
 /var/lib/snapd/snaps|Snap revisions|snap list --all; sudo snap remove <snap> --revision=<rev>
 /var/lib/systemd/coredump|Core dumps|sudo systemd-tmpfiles --clean --prefix=/var/lib/systemd/coredump
 /var/crash|Crash reports|review, then sudo rm /var/crash/*.crash
@@ -368,6 +396,7 @@ elif [ "$OS" = mac ]; then
 else
   TARGETS="$COMMON"$'\n'"$LINUX"; BREAKDOWN=("$C")
 fi
+[ "$C_OK" -eq 1 ] || BREAKDOWN=("${BREAKDOWN[@]/#"$C"/}")
 
 MIN_KB=$((MIN_MB * 1024))
 LABEL=$OS; [ $WSL -eq 1 ] && LABEL="linux (WSL)"
@@ -410,7 +439,7 @@ echo "  ${C_BLD}Total of these rows (approx.):${C_RST} $(hsize $TOTAL 0)"
 
 # Children known above are skipped; the rest are caches with no entry yet.
 for d in "${BREAKDOWN[@]}"; do
-  [ -d "$d" ] || continue
+  [ -n "$d" ] && [ -d "$d" ] || continue
   echo
   hdr "=== Other items in $(short "$d") (not listed above, top 15) ==="
   # Children of a dir that is a link to elsewhere are someone else's data, not this home's caches.
@@ -426,8 +455,14 @@ for d in "${BREAKDOWN[@]}"; do
   done | LC_ALL=C sort -t$'\t' -k1,1nr | while IFS=$'\t' read -r kb p; do
     [ "$kb" -ge "$MIN_KB" ] || break
     sp=$(short "$p")
-    row "$kb" "$sp" "rm -rf $(qpath "$p")"
-    emit "$kb" review delete "$p" "$sp - not a known cache"
+    # Unknown is not regenerable: ~/.cache/R holds what renv projects link to, coursier installed
+    # JDKs. Only a dir that marks itself a cache is offered, and as review.
+    if cachetag "$p"; then
+      row "$kb" "$sp" "rm -rf $(qpath "$p")" "marked as a cache by CACHEDIR.TAG"
+      emit "$kb" review delete "$p" "$sp - marked as a cache by CACHEDIR.TAG"
+    else
+      row "$kb" "$sp" "" "not a known cache: check what it holds before deleting"
+    fi
     # Counted here rather than with head: with SIGPIPE ignored, rows past head would still
     # be recorded and offered for deletion without having been shown.
     shown=$((shown + 1)); [ "$shown" -lt 15 ] || break
@@ -439,7 +474,7 @@ bytes_kb() { case $1 in ''|*[!0-9]*) echo 0 ;; *) awk -v b="$1" 'BEGIN { printf 
 # Stopped containers and images no container uses, oldest first, one deletable item each.
 # Running containers and images any container uses (running or not) are never offered.
 docker_items() {
-  local ids ci="" ii used srcs m id name img st fin cre size tags tagged created key when c rc lb kb out
+  local ids ci="" ii used srcs m id name img st fin cre size tags tagged created dg nt key when c rc lb kb out
   # An image counts as unused only if every container was read: a failed or partial listing
   # (a container removed meanwhile) would make images in use look unused.
   local complete=1
@@ -477,8 +512,8 @@ docker_items() {
   ids=$(docker image ls -q --no-trunc 2>/dev/null | sort -u)
   # shellcheck disable=SC2086  # one argument per image ID
   [ -z "$ids" ] || ii=$(docker image inspect --format \
-    '{{.Id}}|{{join .RepoTags " "}}|{{.Metadata.LastTagTime}}|{{.Created}}|{{.Size}}' $ids 2>/dev/null)
-  out=$(printf '%s\n' "$ii" | while IFS='|' read -r id tags tagged created size; do
+    '{{.Id}}|{{join .RepoTags " "}}|{{.Metadata.LastTagTime}}|{{.Created}}|{{.Size}}|{{len .RepoDigests}}' $ids 2>/dev/null)
+  out=$(printf '%s\n' "$ii" | while IFS='|' read -r id tags tagged created size dg; do
     case ${id#sha256:} in (*[!0-9a-f]*|'') continue ;; esac
     printf '%s\n' "$used" | grep -Fxq -- "$id" && continue
     # Tags go into a command run with bash -c: only plain reference characters.
@@ -492,12 +527,18 @@ docker_items() {
     else c="docker rmi --no-prune $id"; rc=$c; lb="<none>"; fi
     if [ -n "$(day "$tagged")" ]; then key=$tagged; when="tagged $(day "$tagged")"
     else key=$created; when="built $(day "$created")"; fi
-    printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$(bytes_kb "$size")" "$c" "$rc" "$lb, $when"
+    # A tagged image no registry has (docker commit, docker load, a build never pushed) may be
+    # the only copy: shown, not offered. An untagged one is a leftover of a build.
+    # "-" for none: read with IFS=tab merges empty fields, which would shift the note into rc.
+    nt=-; [ -n "$tags" ] && [ "$dg" = 0 ] && { c=-; rc=-; nt="local only: no registry has it; docker save keeps a copy"; }
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$key" "$(bytes_kb "$size")" "$c" "$rc" "$lb, $when" "$nt"
   done | sort)
   if [ -n "$out" ]; then
     echo; hdr "=== Docker images no container uses (oldest first) ==="
-    while IFS=$'\t' read -r key kb c rc lb; do
-      row "$kb" "$lb" "$c"; emit "$kb" review run "$rc" "${lb/, / - }"
+    while IFS=$'\t' read -r key kb c rc lb nt; do
+      [ "$c" = - ] && c=""; [ "$nt" = - ] && nt=""
+      row "$kb" "$lb" "$c" "$nt"
+      [ "$rc" = - ] || emit "$kb" review run "$rc" "${lb/, / - }"
     done <<< "$out"
   fi
 }
@@ -639,20 +680,20 @@ lastmod() { # project dir -> YYYY-MM-DD of its newest file; build outputs, .git 
   case $e in ''|*[!0-9]*) ;; *) ymd "$e" ;; esac
 }
 fpat() { printf '%s' "$1" | LC_ALL=C sed 's/[][\\*?]/\\&/g'; }   # a path as a literal find -path pattern
-TAGSIG='Signature: 8a477f597d28d172789f06886806bc55'   # a CACHEDIR.TAG starts with it
 has() { # dir names... -> true if one of the names is a file in dir
   local d=$1 f; shift
   for f in "$@"; do [ -f "$d/$f" ] && return 0; done
   return 1
 }
-cachetag() { [ -f "$1/CACHEDIR.TAG" ] && [ ! -L "$1/CACHEDIR.TAG" ] && [ "$(head -c 43 "$1/CACHEDIR.TAG" 2>/dev/null)" = "$TAGSIG" ]; }
 isbuilt() { # physical path of a dir named like a build output -> true if it shows it is one: the
   # project file it is built from is next to it, or it marks itself. The name alone also matched
   # src/docs/target and an app's node_modules.
   local d=${1%/*} x
   case ${1##*/} in
     node_modules) has "$d" package.json deno.json deno.jsonc pnpm-workspace.yaml ;;
-    target) has "$d" Cargo.toml pom.xml build.sbt || cachetag "$1" ;;   # the tag: CARGO_TARGET_DIR
+    # Cargo tags its target dir (also one moved by CARGO_TARGET_DIR); a target next to Cargo.toml
+    # without the tag is not Cargo's (target-dir put the output elsewhere) and may hold anything.
+    target) cachetag "$1" || has "$d" pom.xml build.sbt ;;
     .next) has "$d" package.json next.config.js next.config.mjs next.config.cjs next.config.ts ;;
     .turbo) has "$d" package.json turbo.json ;;
     .parcel-cache) has "$d" package.json ;;
@@ -678,6 +719,29 @@ installed() { # physical path -> true if it is in an app bundle or an npm prefix
     case $a in /*/*) a=${a%/*}; l=${l%/*} ;; *) return 1 ;; esac
   done
 }
+tracked() { # physical path of a build output -> true if git tracks a file in it (a vendored
+  # node_modules or Pods, maybe edited: not re-downloaded), or it is in a repository that cannot
+  # be checked (no git, or git fails there). The repository is found from the path alone:
+  # GIT_DIR and the like are the caller's, not this dir's.
+  local d=$1 x
+  while :; do
+    # As git sees it: a .git file (worktree, submodule) or a dir with HEAD; an empty .git is none.
+    { [ -f "$d/.git" ] || [ -f "$d/.git/HEAD" ]; } && break
+    case $d in /*/*) d=${d%/*} ;; *) return 1 ;; esac
+  done
+  [ -n "$GIT" ] || return 0
+  x=$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+      git -C "$1" ls-files -- . 2>/dev/null) || return 0
+  [ -n "$x" ]
+}
+holdswork() { # physical path of a build output -> true if it holds what no install brings back:
+  # a repository (a dependency cloned into node_modules to patch it) or a tool dir (NVM_DIR set
+  # inside a target). npm, pnpm and Cargo leave no .git in what they install.
+  local t x=$1
+  [ "$OS" = mac ] && x=$(lower "$x")
+  for t in "${TOOLP[@]}"; do case $t/ in "$x"/*) return 0 ;; esac; done
+  [ -n "$(LC_ALL=C find "$1" -mindepth 1 \( -name .git -o -name .hg -o -name .svn -o -name .jj \) -print 2>/dev/null | head -1)" ]
+}
 outputs() { # NUL-separated dirs named like build outputs -> the ones that are, NUL-separated
   local p pp
   while IFS= read -r -d '' p; do
@@ -685,7 +749,7 @@ outputs() { # NUL-separated dirs named like build outputs -> the ones that are, 
     case $p in *$'\n'*) continue ;; esac
     pp=$(phys "$p") || continue
     installed "$pp" && continue
-    if isbuilt "$pp"; then printf '%s\0' "$p"
+    if isbuilt "$pp"; then tracked "$pp" || holdswork "$pp" || printf '%s\0' "$p"
     # A target that is not one may hold projects (docs/target/app). Other names that fail still
     # hold installed packages (a node_modules without package.json), so they are not searched.
     elif [ "${pp##*/}" = target ]; then
@@ -772,6 +836,9 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
   }
   ROOTS=(); RPHYS=()
   toolpaths
+  GIT=""; command -v git >/dev/null 2>&1 && GIT=1
+  [ -n "$GIT" ] || rootnote "no git command: build outputs inside git repositories are not offered" \
+    "no git command: build outputs inside git repositories are not offered"
   for root in "${PROJECT_DIRS[@]}"; do
     root=${root/#\~/$H}
     if [ ! -d "$root" ]; then
@@ -829,7 +896,9 @@ if [ ${#PROJECT_DIRS[@]} -gt 0 ]; then
       note=$how
       [ "$so" -eq 0 ] || note+="; $(human "$so") more is hard-linked from elsewhere and stays"
       [ "$sl" -eq 0 ] || note+="; $(human "$sl") more is shared with other dirs listed here (freed when they are deleted too)"
-      row "$kb" "$t" "rm -rf $(qpath "$p")" "$note"
+      # Outside the home dir nothing is deleted: listed, with no rm to paste.
+      if inside_home "${p%/*}"; then row "$kb" "$t" "rm -rf $(qpath "$p")" "$note"
+      else row "$kb" "$t" "" "outside your home directory: not offered"; fi
       emit "$kb" project delete "$p" "$t - $how"
     done
   }
@@ -888,10 +957,12 @@ safe_path() {
 # must resolve to the parent's child of that name), so a dir swapped for a symlink after a check
 # is not followed. Exit 3: a dir cannot be entered; 4: outside home; 5: an empty target that is
 # a symlink; else rm's status.
-remove() {
-  local action=$1 t=$2
+remove() { # action target [the parent's physical path when the checklist was loaded]
+  local action=$1 t=$2 was=${3:-}
   ( CDPATH='' cd -P -- "${t%/*}" 2>/dev/null || exit 3
     inside_home . || exit 4
+    # A parent link moved to another dir inside the home dir: not what was measured.
+    [ -z "$was" ] || [ "$(phys .)" = "$was" ] || exit 6
     b=${t##*/}
     if [ "$action" = delete ]; then rm -rf -- "./$b"; exit; fi
     [ -L "./$b" ] && exit 5
@@ -904,7 +975,7 @@ remove() {
 freekb() { dfk | awk '{print $2}'; }
 
 # Biggest first, the largest record per action and target; paths outside $HOME are never offered.
-R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); R_DT=(); R_IX=(); N=0
+R_KB=(); R_LV=(); R_KD=(); R_TG=(); R_LB=(); R_SEL=(); R_DT=(); R_IX=(); R_PP=(); N=0
 labeldate() { # level action target label -> the date a row was emitted with; a date in a path or name is not it
   local d
   case $1:$2 in
@@ -923,6 +994,8 @@ while IFS=$'\t' read -r kb lv kd tg lb; do
   # Only the actions this script writes: a record from elsewhere or an old version is not run.
   case $kd in delete|empty) safe_path "$tg" || continue ;; run) ;; *) continue ;; esac
   R_KB[N]=$kb; R_LV[N]=$lv; R_KD[N]=$kd; R_TG[N]=$tg; R_LB[N]=$lb; R_SEL[N]=0; R_IX[N]=$N
+  # Where the parent resolves now: deleting checks it again, so a link moved since goes unused.
+  R_PP[N]=""; case $kd in delete|empty) R_PP[N]=$(phys "${tg%/*}") || continue ;; esac
   R_DT[N]=$(labeldate "$lv" "$kd" "$tg" "$lb")
   N=$((N + 1))
 done <<< "$(LC_ALL=C sort -t$'\t' -k1,1nr "$REC" | awk -F'\t' 'NF>=5 && !seen[$3 FS $4]++')"
@@ -959,47 +1032,79 @@ R_SZ=(); for ((i = 0; i < N; i++)); do R_SZ[i]=$(size_col "${R_KB[i]}"); done
 SELH=$(human 0)
 SORT=size; HASDT=0
 for ((i = 0; i < N; i++)); do [ -n "${R_DT[i]}" ] && { HASDT=1; break; }; done
+# Review rows are not caches: they come after the caches (NC rows), a does not select them, and
+# a heading above them says what each kind present risks.
+NC=0; REVN=(); rk=""
+for ((i = 0; i < N; i++)); do
+  if [ "${R_LV[i]}" != review ]; then NC=$((NC + 1)); continue; fi
+  case ${R_KD[i]}:${R_TG[i]} in
+    "empty:$H/.local/share/Trash") k=trash ;;
+    "empty:$L/Logs") k=logs ;;
+    run:*"docker rmi "*) k=image ;;
+    run:*"docker rm "*) k=container ;;
+    delete:*) k=tag ;;
+    *) k=other ;;
+  esac
+  case " $rk " in *" $k "*) ;; *) rk+=" $k" ;; esac
+done
+for k in tag trash logs container image other; do
+  case " $rk " in *" $k "*) ;; *) continue ;; esac
+  case $k in
+    tag) REVN+=("CACHEDIR.TAG: the app that wrote it says it is a cache; nothing checked what else is inside") ;;
+    trash) REVN+=("Trash: files you deleted, maybe the only copy") ;;
+    logs) REVN+=("Logs: the only record of past crashes and errors") ;;
+    container) REVN+=("Docker containers: a stopped container's own files (a database's data) go with it") ;;
+    image) REVN+=("Docker images: come back only if a registry or your Dockerfile still has them") ;;
+    other) REVN+=("check what each holds before deleting it") ;;
+  esac
+done
+NH=0; [ "$NC" -lt "$N" ] && NH=$((1 + ${#REVN[@]}))
 
 resort() { # rows by $SORT: date (oldest first, undated last by size) or size (as loaded); the cursor keeps its item
-  local i j k at=${R_IX[cur]} order
-  local -a kb lv kd tg lb sel sz dt ix
+  local i j k g at=${R_IX[cur]} order
+  local -a kb lv kd tg lb sel sz dt ix pp
   order=$(for ((i = 0; i < N; i++)); do
       k=0; [ "$SORT" = date ] && k=${R_DT[i]:-9999-99-99}
-      printf '%s\t%s\t%s\n' "$k" "${R_IX[i]}" "$i"
-    done | sort -t$'\t' -k1,1 -k2,2n | cut -f3)
+      g=0; [ "${R_LV[i]}" = review ] && g=1   # review rows stay after the caches
+      printf '%s\t%s\t%s\t%s\n' "$g" "$k" "${R_IX[i]}" "$i"
+    done | sort -t$'\t' -k1,1n -k2,2 -k3,3n | cut -f4)
   j=0
   for i in $order; do
     kb[j]=${R_KB[i]}; lv[j]=${R_LV[i]}; kd[j]=${R_KD[i]}; tg[j]=${R_TG[i]}; lb[j]=${R_LB[i]}
-    sel[j]=${R_SEL[i]}; sz[j]=${R_SZ[i]}; dt[j]=${R_DT[i]}; ix[j]=${R_IX[i]}; j=$((j + 1))
+    sel[j]=${R_SEL[i]}; sz[j]=${R_SZ[i]}; dt[j]=${R_DT[i]}; ix[j]=${R_IX[i]}; pp[j]=${R_PP[i]}; j=$((j + 1))
   done
   R_KB=("${kb[@]}"); R_LV=("${lv[@]}"); R_KD=("${kd[@]}"); R_TG=("${tg[@]}"); R_LB=("${lb[@]}")
-  R_SEL=("${sel[@]}"); R_SZ=("${sz[@]}"); R_DT=("${dt[@]}"); R_IX=("${ix[@]}")
+  R_SEL=("${sel[@]}"); R_SZ=("${sz[@]}"); R_DT=("${dt[@]}"); R_IX=("${ix[@]}"); R_PP=("${pp[@]}")
   for ((i = 0; i < N; i++)); do [ "${R_IX[i]}" -eq "$at" ] && cur=$i; done
 }
 
 draw() {
-  local rows cols h i end mark tag tc lb w out
+  local rows cols h i k end mark lb w out
   # shellcheck disable=SC2046  # word-split "rows cols" into $1 $2
   set -- $(stty size 2>/dev/null); rows=${1:-0}; cols=${2:-0}
   [ "$rows" -gt 0 ] || rows=24; [ "$cols" -gt 0 ] || cols=80
-  h=$((rows - 3)); [ $h -lt 3 ] && h=3
+  h=$((rows - 3 - NH)); [ $h -lt 3 ] && h=3
   [ $cur -lt $top ] && top=$cur
   [ $cur -ge $((top + h)) ] && top=$((cur - h + 1))
   end=$((top + h)); [ $end -gt $N ] && end=$N
   # A date column when any row has one: the label is cut to the width, and dated labels are long.
-  w=$((cols - 26)); [ "$HASDT" -eq 1 ] && w=$((w - 12)); [ $w -lt 10 ] && w=10
+  w=$((cols - 16)); [ "$HASDT" -eq 1 ] && w=$((w - 12)); [ $w -lt 10 ] && w=10
   out="${ESC}[H${C_BLD}cacheback${C_RST}  $NSEL selected, $SELH   ($((cur + 1))/$N)   sorted by $SORT${ESC}[K"$'\n'
-  out+="${C_DIM}space select  a all/none  s sort  l tree  y delete  q quit  up/down j/k move${C_RST}${ESC}[K"$'\n'
+  out+="${C_DIM}space select  a all caches  s sort  l tree  y delete  q quit  up/down j/k move${C_RST}${ESC}[K"$'\n'
   for ((i = top; i < end; i++)); do
+    # The heading of the review rows: above the first one, or on top once it scrolled away.
+    if [ "$NH" -gt 0 ] && { [ $i -eq $NC ] || { [ $i -eq $top ] && [ $NC -lt $top ]; }; }; then
+      out+="${C_YEL}${C_BLD}review: not caches, check each before deleting (a does not select these)${C_RST}${ESC}[K"$'\n'
+      for k in "${REVN[@]}"; do out+="${C_YEL}  ${k}${C_RST}${ESC}[K"$'\n'; done
+    fi
     if [ "${R_SEL[i]}" -eq 1 ]; then mark="${C_GRN}[x]${C_RST}"; else mark="[ ]"; fi
-    case ${R_LV[i]} in review) tc=$C_YEL ;; *) tc=$C_CYN ;; esac
-    printf -v tag '%-9s' "[${R_LV[i]}]"
-    lb=${R_LB[i]}
+    lb=${R_LB[i]//[[:cntrl:]]/?}   # a name may hold a carriage return or an escape
     # The date column shows it: the label need not (a cut label kept the path).
     [ -z "${R_DT[i]}" ] || lb=${lb/", modified ${R_DT[i]}"/}
     [ ${#lb} -gt $w ] && lb="${lb:0:$((w - 3))}..."
     if [ $i -eq $cur ]; then out+="${C_BLD}>${C_RST} "; else out+="  "; fi
-    out+="$mark ${R_SZ[i]}  ${tc}${tag}${C_RST} "
+    # No [cache] or [review] tag: the review heading already parts the rows.
+    out+="$mark ${R_SZ[i]}  "
     [ "$HASDT" -eq 0 ] || out+="${R_DT[i]:-          }  "
     if [ $i -eq $cur ]; then out+="${C_REV}${lb}${C_RST}"; else out+="$lb"; fi
     out+="${ESC}[K"$'\n'
@@ -1012,15 +1117,21 @@ toggle() {
   else R_SEL[cur]=1; NSEL=$((NSEL + 1)); SELKB=$((SELKB + R_KB[cur])); fi
   SELH=$(human $SELKB)
 }
-select_all() {
-  local i v=1; [ $NSEL -eq $N ] && v=0
+select_all() { # the caches only (rows before NC): all, or none when all are; review rows keep theirs
+  local i v=0
+  for ((i = 0; i < NC; i++)); do [ "${R_SEL[i]}" -eq 1 ] || { v=1; break; }; done
+  for ((i = 0; i < NC; i++)); do R_SEL[i]=$v; done
   NSEL=0; SELKB=0
   for ((i = 0; i < N; i++)); do
-    R_SEL[i]=$v; [ $v -eq 1 ] && { NSEL=$((NSEL + 1)); SELKB=$((SELKB + R_KB[i])); }
+    [ "${R_SEL[i]}" -eq 1 ] && { NSEL=$((NSEL + 1)); SELKB=$((SELKB + R_KB[i])); }
   done
   SELH=$(human $SELKB)
 }
-action() { # i -> human-readable action
+action() { # i -> human-readable action; control characters shown as ?
+  local a
+  a=$(action_raw "$1"); printf '%s' "${a//[[:cntrl:]]/?}"
+}
+action_raw() {
   case ${R_KD[$1]} in
     delete) printf 'rm -rf %s' "$(qpath "${R_TG[$1]}")" ;;
     empty)  printf 'find %s -mindepth 1 -delete' "$(qpath "${R_TG[$1]}")" ;;
@@ -1029,11 +1140,14 @@ action() { # i -> human-readable action
 }
 
 confirm() {
-  local i ans
+  local i ans rv=""
   leave_ui
   echo "${C_BLD}About to run (sizes as of the scan):${C_RST}"
   for ((i = 0; i < N; i++)); do
     [ "${R_SEL[i]}" -eq 1 ] || continue
+    if [ $i -ge $NC ] && [ -z "$rv" ]; then
+      rv=1; echo "${C_YEL}${C_BLD}Review items (not caches: what they hold is gone for good):${C_RST}"
+    fi
     printf '  %s  %s\n' "${R_SZ[i]}" "${C_CYN}$(action $i)${C_RST}"
   done
   STAGE=ask
@@ -1079,7 +1193,7 @@ tree_view() { # what the current row holds, like dust: dirs two levels down, lar
   if [ "${R_KD[cur]}" = run ]; then
     out+="${R_LB[cur]}"$'\n'"  This row runs a command: $t"$'\n'"  It has no tree."$'\n'
   else
-    out+="$(short "$t")  ${C_DIM}(sizes now, hard links counted in full, two levels down; any key: back)${C_RST}"$'\n'
+    out+="$(short "${t//[[:cntrl:]]/?}")  ${C_DIM}(sizes now, hard links counted in full, two levels down; any key: back)${C_RST}"$'\n'
     printf '%s' "$out  measuring...${ESC}[K"
     # du's errors (unreadable dirs) come with its output: their sizes are too low, and the note
     # says so. The root goes in by the environment: awk -v reads backslashes as escapes.
@@ -1122,6 +1236,7 @@ tree_view() { # what the current row holds, like dust: dirs two levels down, lar
   readkey || :
 }
 
+resort; cur=0; top=0   # caches first, then the review rows
 enter_ui
 while :; do
   draw
@@ -1154,16 +1269,19 @@ for ((i = 0; i < N; i++)); do
       elif ! e=$(CDPATH='' cd -P -- "${t%/*}" 2>&1 >/dev/null); then why="failed: cannot enter $(short "${t%/*}"): ${e##*: }"
       elif [ ! -e "$t" ] && [ ! -L "$t" ]; then echo "    already gone"; continue
       else
-        remove "${R_KD[i]}" "$t"
+        remove "${R_KD[i]}" "$t" "${R_PP[i]}"
         case $? in
           0) ;;
           3) e=$(CDPATH='' cd -P -- "$t" 2>&1 >/dev/null || :); why="failed: cannot enter $(short "$t"): ${e##*: }" ;;
           4) why="skipped: now resolves outside your home directory" ;;
           5) why="skipped: now a symlink" ;;
+          6) why="skipped: now resolves elsewhere (a link changed since the scan)" ;;
           *) why="failed: some files in $(short "$t") could not be deleted (rm said why, above)" ;;
         esac
       fi ;;
-    run) bash -c "$t" || why="failed: the command exited with $?" ;;
+    # In /: started in a project, yarn cache clean (Yarn Berry) removes its .yarn/cache, and a
+    # project's .npmrc or uv.toml moves the cache that npm or uv cleans.
+    run) (cd / && bash -c "$t") || why="failed: the command exited with $?" ;;
     *) why="skipped: unknown action" ;;
   esac
   if [ -z "$why" ]; then ok=$((ok + 1))

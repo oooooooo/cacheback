@@ -21,7 +21,7 @@ S=$T/src
 mk "$S/js/node_modules"; put "$S/js/package.json" '{}'
 mk "$S/deno/node_modules"; put "$S/deno/deno.jsonc" '{}'
 mk "$S/pnpmroot/node_modules"; put "$S/pnpmroot/pnpm-workspace.yaml" 'packages: []'
-mk "$S/rs/target"; put "$S/rs/Cargo.toml" '[package]'
+mk "$S/rs/target"; put "$S/rs/Cargo.toml" '[package]'; put "$S/rs/target/CACHEDIR.TAG" "$TAG"   # Cargo writes the tag
 mk "$S/mvn/target"; put "$S/mvn/pom.xml" '<project/>'
 mk "$S/scala/target"; put "$S/scala/build.sbt" ''
 mk "$S/tagged/target"; put "$S/tagged/target/CACHEDIR.TAG" "$TAG"$'\n# cargo\n'   # CARGO_TARGET_DIR

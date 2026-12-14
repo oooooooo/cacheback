@@ -77,7 +77,8 @@ for os in linux mac; do
   fill "$P"; f "$P/files/big" 3000000        # the largest: the first row
   kb=$(command du -sk "$P" | cut -f1)
   out=$(printf 'y\n yy\n' | CB_ASSUME_TTY=1 TERM=xterm run $os -q -m 1 | sed "s/$E\[[0-9;?]*[A-Za-z]//g")
-  check eval 'printf "%s\n" "$out" | grep -qF "[cache]   $lb"'
+  check eval 'printf "%s\n" "$out" | grep -qF "  $lb"'
+  check eval 'printf "%s\n" "$out" | grep -q "^review: not caches"'   # Trash and Logs are not caches
   conf=$(printf '%s\n' "$out" | sed -n '/^About to run/,/^Delete /p')
   check eval 'printf "%s\n" "$conf" | grep -qxF "  $(printf "%7s" "$(hs "$kb")")  find $d -mindepth 1 -delete"'
   check eval 'printf "%s\n" "$out" | grep -qxF "==> find $d -mindepth 1 -delete"'

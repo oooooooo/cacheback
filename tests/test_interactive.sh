@@ -11,7 +11,8 @@ setup() {
   mk() { mkdir -p "$1"; head -c "$2" /dev/zero > "$1/a"; }
   mk "$T/.npm/_npx" 5000000        # run: npm cache npx rm --force (biggest, first in the list)
   mk "$T/.npm/_logs" 4000000       # delete
-  mk "$T/.cache/unknownapp" 3000000  # Other items: delete
+  mk "$T/.cache/unknownapp" 3000000  # Other items: delete, review (it marks itself a cache)
+  printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$T/.cache/unknownapp/CACHEDIR.TAG"
   mk "$T/src/app/node_modules" 2000000  # project, inside $HOME
   mk "$O/proj/node_modules" 1000000     # project, outside $HOME: never offered
   echo "{}" > "$T/src/app/package.json"; echo "{}" > "$O/proj/package.json"
@@ -50,9 +51,24 @@ check eval '[ "$(cat "$T/npm-called" 2>/dev/null)" = "cache npx rm --force" ]'
 check eval 'printf "%s\n" "$out" | grep -qxF "==> npm cache npx rm --force"'
 check eval 'printf "%s\n" "$out" | sed -n "/About to run/,/^Delete /p" | grep -qE "^  +[0-9.]+[KMG]  npm cache npx rm --force$"'; cleanup
 
+# Started inside a project, a run record must not act on it: Yarn Berry's yarn cache clean there
+# removes the project's .yarn/cache (committed with zero-installs), and a project's .npmrc or
+# uv.toml can move the cache the command cleans. It runs in / , where no project config is.
+CASE="a run record runs in /, not in the dir cacheback was started in"; setup
+printf '#!/bin/sh\npwd > "$HOME/npm-pwd"\n' > "$T/bin/npm"
+out=$(printf 'y\n yy\n' | (cd "$T/src/app" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 2>&1))
+check eval '[ "$(cat "$T/npm-pwd" 2>/dev/null)" = / ]'; cleanup
+
+# Run in /, a relative DOCKER_CONFIG would name another dir (and so another context or daemon
+# than the one the scan asked): it is made absolute first.
+CASE="a relative DOCKER_CONFIG still names the same dir in /"; setup
+printf '#!/bin/sh\necho "$DOCKER_CONFIG" > "$HOME/npm-dc"\n' > "$T/bin/npm"
+out=$(printf 'y\n yy\n' | (cd "$T/src" && CB_ASSUME_TTY=1 DOCKER_CONFIG=dc HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 2>&1))
+check eval '[ "$(cat "$T/npm-dc" 2>/dev/null)" = "$T/src/dc" ]'; cleanup
+
 CASE="select all, outside HOME untouched"; setup
 out=$(printf 'y\nayy\n' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" -p "$O" 2>&1))
-check gone "$T/.npm/_logs"; check gone "$T/.cache/unknownapp"; check gone "$T/src/app/node_modules"
+check gone "$T/.npm/_logs"; check here "$T/.cache/unknownapp"; check gone "$T/src/app/node_modules"   # a: not review
 check here "$O/proj/node_modules"
 cleanup
 

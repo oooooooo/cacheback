@@ -99,14 +99,14 @@ out=$(keys 'lx')
 check eval 'tree "$out" | head -1 | grep -q "hard links counted in full"'
 
 CASE="a row that empties a dir (action empty); a target gone since the scan"
-f "$T/.local/share/Trash/files/big/x" 6000000      # the largest: the first row; an empty row
+f "$T/.terraform.d/plugin-cache/files/big/x" 6000000   # the largest: the first row; an empty row
 out=$(keys 'lx')
-check eval 'tree "$out" | head -1 | grep -q "^~/.local/share/Trash "'
+check eval 'tree "$out" | head -1 | grep -q "^~/.terraform.d/plugin-cache "'
 check eval 'rows "$out" | grep -q " files$"'
 # Removed while the checklist is open (a fifo holds the keys until the dir is gone).
 mkfifo "$T/k"; ( cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin \
   "$CB" -q -m 1 -p "$T/src" < "$T/k" > "$T/gone.out" 2>&1 ) &
-exec 7> "$T/k"; printf 'y\n' >&7; sleep 3; rm -rf "$T/.local/share/Trash"; printf 'lxq' >&7; exec 7>&-; wait
+exec 7> "$T/k"; printf 'y\n' >&7; sleep 3; rm -rf "$T/.terraform.d/plugin-cache"; printf 'lxq' >&7; exec 7>&-; wait
 check eval 'grep -q "It cannot be read now" "$T/gone.out"'
 rm -f "$T/k"
 

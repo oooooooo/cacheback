@@ -8,6 +8,9 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mk() { mkdir -p "$1"; head -c 2000000 /dev/zero > "$1/a"; }
 mk "$T/.npm/_logs"; mk "$T/.npm/_npx"; mk "$T/.npm/_cacache"; mk "$T/.m2/repository"; mk "$T/.local/share/Trash/files"
 mk "$T/.cache/uv"; mk "$T/.cache/unknownapp"; mk "$T/.cache/my app"; mk "$T/.cache/a\$(touch PWNED)b"; mk "$T/.cache/q\"x"; mk "$T/.cache/trail "; mk "$T/.cache/we#d"; mk "$T/.cache/it's"; mk "$T/.cache/b\\s&x"
+# Other items print rm (and are offered) only when they mark themselves a cache.
+for d in "$T"/.cache/*; do [ "${d##*/}" = uv ] || printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$d/CACHEDIR.TAG"; done
+mk "$T/.terraform.d/plugin-cache"   # a cache that is emptied
 mkdir -p "$T/src/app/node_modules"
 head -c 10000 /dev/zero > "$T/src/app/node_modules/x"; echo "{}" > "$T/src/app/package.json"
 fail=0
@@ -16,21 +19,21 @@ out=$(HOME=$T XDG_CACHE_HOME='' CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$
 check '~/\.npm/_cacache +-> npm cache clean --force$' "tool command not inline"
 check '~/\.npm/_npx +-> npm cache npx rm --force$' "npx cache hint is not npm cache npx rm"
 check '~/\.npm/_logs +-> rm -rf ~/\.npm/_logs$' "rm command not inline"
-check '~/\.m2/repository +-> rm -rf ~/\.m2/repository \(re-downloaded\)$' "rm hint with caveat not shown as-is"
+check '~/\.m2/repository +-> mvn install output is not re-downloaded: delete only what you can rebuild$' "descriptive hint not shown as-is"
 printf '%s\n' "$out" | grep -q 'npm logs' && { echo "FAIL: description still shown"; fail=1; }
 # Size, path and "->" columns match between Known caches and Other items rows.
 cols() { printf '%s\n' "$out" | grep -F -- "$1" | head -1 | awk -v p="$1" '{ print index($0, p) "," index($0, "->") }'; }
 k=$(cols '~/.npm/_cacache '); o=$(cols '~/.cache/unknownapp ')
 [ -n "$k" ] && [ "$k" = "$o" ] || { echo "FAIL: columns differ: known=$k other=$o"; fail=1; }
 other=$(printf '%s\n' "$out" | sed -n '/^=== Other items in ~\/.cache/,/^$/p')
-printf '%s\n' "$other" | grep -Eq '~/\.cache/unknownapp +-> rm -rf ~/\.cache/unknownapp$' || { echo "FAIL: other item lacks rm"; fail=1; }
+printf '%s\n' "$other" | grep -Eq '~/\.cache/unknownapp +-> rm -rf ~/\.cache/unknownapp  \(marked as a cache by CACHEDIR\.TAG\)$' || { echo "FAIL: other item lacks rm"; fail=1; }
 # Pasting a printed command must target exactly that path in bash and in zsh with extended globs.
 names=$(printf '%s\n' "$T/.cache/trail " "$T/.cache/my app" "$T/.cache/a\$(touch PWNED)b" "$T/.cache/q\"x" "$T/.cache/we#d" "$T/.cache/it's" \
   "$T/.cache/b\\s&x")
 while IFS= read -r want; do
   name=${want##*/}
   line=$(printf '%s\n' "$out" | grep -F -- "-> rm " | grep -F -- "${want#"$T"/}" | head -1)
-  args=${line#*-> rm -rf }
+  args=${line#*-> rm -rf }; args=${args%  (*}   # the note after the command
   [ -n "$line" ] || { echo "FAIL: no rm line for: $name"; fail=1; continue; }
   for sh in "bash --norc -c" "zsh -f -c"; do
     got=$(cd "$T" && HOME=$T $sh "setopt extendedglob 2>/dev/null; printf '%s\n' $args" 2>&1)

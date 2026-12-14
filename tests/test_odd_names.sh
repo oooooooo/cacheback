@@ -134,7 +134,7 @@ if mkdir "$P/probe$B" 2>/dev/null; then
 
   # A known cache below an XDG_CACHE_HOME with the byte is not an "Other items" row.
   CASE="mac: XDG_CACHE_HOME holds a byte that is not UTF-8; ~/.c?che/Google is not offered"
-  H=$P/home; rm -rf "$H"; mk "$H/.c${B}che/Google/AndroidStudio" 2000000; mk "$H/.c${B}che/other" 2000000
+  H=$P/home; rm -rf "$H"; mk "$H/.c${B}che/Google/AndroidStudio" 2000000; mk "$H/.c${B}che/other" 2000000; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$H/.c${B}che/other/CACHEDIR.TAG"
   r=$(XDG_CACHE_HOME="$H/.c${B}che" CB_OS=mac cb "$H" -t -m 1); check noerr
   check eval '! printf "%s\n" "$r" | awk -F"\t" "{print \$4}" | grep -qxF -- "$H/.c${B}che/Google"'
   check eval 'printf "%s\n" "$r" | awk -F"\t" "{print \$4}" | grep -qxF -- "$H/.c${B}che/other"'

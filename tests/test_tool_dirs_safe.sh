@@ -27,7 +27,7 @@ built() { # dir named like a build output
         */lib) mk "${p%/lib}/app/node_modules"; echo '{}' > "${p%/lib}/app/package.json" ;;
         *) echo '{}' > "$p/package.json" ;;
       esac ;;
-    target) : > "$p/Cargo.toml" ;;
+    target) : > "$p/Cargo.toml"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$1/CACHEDIR.TAG" ;;
     .dart_tool) : > "$p/pubspec.yaml" ;;
     .gradle) : > "$p/settings.gradle" ;;
   esac
@@ -94,7 +94,7 @@ cb -t -p "/$P" | awk -F'\t' '$2=="project"{print $4}' | grep -qx "$T/src/app/nod
 for h in "$P/w/target" "$P/w/target/me"; do
   mkdir -p "$h/src/a/node_modules"; head -c 300000 /dev/urandom > "$h/src/a/node_modules/a"
   echo '{}' > "$h/src/a/package.json"
-  : > "$P/w/Cargo.toml"   # $P/w/target passes as a build output: only being ~ or above it keeps it out
+  : > "$P/w/Cargo.toml"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$P/w/target/CACHEDIR.TAG"   # $P/w/target passes as a build output: only being ~ or above it keeps it out
   rep=$(cd "$h" && HOME=$h CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$P/w" 2>&1)
   sec=${rep#*=== Regenerable build outputs in project trees (top 30) ===}; sec=${sec%%===*}
   printf '%s\n' "$sec" | grep -Eq -- "-> rm -rf ($P/w/target|~)( |\$)" && { echo "FAIL: HOME=$h: the home dir or a dir above it is a row"; fail=1; }
@@ -199,15 +199,6 @@ targets=$(cd "$G" && HOME=$G CB_OS=linux PATH=$ND:/usr/bin:/bin "$CB" -t -p "$G"
 printf '%s\n' "$targets" | grep -qxF -- "$G/src/app/node_modules" || { echo "FAIL: glob home: project not offered"; fail=1; }
 printf '%s\n' "$targets" | grep -qxF -- "$G/.gradle" && { echo "FAIL: glob home: ~/.gradle offered"; fail=1; }
 rm -rf "$G"
-
-# A note after a printed cache command is never read as more paths to delete.
-mk "$X/ms-playwright"; head -c 1100000 /dev/urandom > "$X/ms-playwright/b"
-out=$(cd "$T" && HOME=$T XDG_CACHE_HOME=$X CB_OS=linux NO_COLOR=1 PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 2>&1)
-line=$(printf '%s\n' "$out" | grep -F -- '-> rm -rf ' | grep -F 'ms-playwright' | head -1)
-got=$(cd "$T" && HOME=$T bash --norc -c "rm() { printf '%s\n' \"\$@\"; }; ${line#*-> }" 2>/dev/null)
-[ -n "$line" ] || { echo "FAIL: no rm line for ms-playwright"; fail=1; }
-# Pasted whole, the note "(if unused)" is a syntax error: nothing runs, which is fine too.
-[ -z "$got" ] || [ "$got" = "$(printf '%s\n' -rf "$X/ms-playwright")" ] || { echo "FAIL: playwright command removes: $got"; fail=1; }
 
 # The checklist deletes exactly the Homebrew cache under the spaced dir; a rescan no longer finds it.
 mkdir -p "$T/cache"; touch "$T/cache/keep" "$T/dir"

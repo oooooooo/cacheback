@@ -18,8 +18,8 @@ printf '%s\n' "$out" | grep -q '^Delete some of these now? \[y/N\] Nothing was d
 rm -f "$T/bin/docker" "$T/docker-stdin"
 
 # 20 unlisted ~/.cache dirs: 15 are shown, so at most 15 are recorded, with SIGPIPE ignored.
-for i in $(seq 1 20); do mkdir -p "$T/.cache/u$i"; head -c $((1100000 + i * 1000)) /dev/zero > "$T/.cache/u$i/a"; done
-n=$(env_run bash -c 'trap "" PIPE; exec "$0" -t -m 1' "$CB" | grep -c 'not a known cache')
+for i in $(seq 1 20); do mkdir -p "$T/.cache/u$i"; head -c $((1100000 + i * 1000)) /dev/zero > "$T/.cache/u$i/a"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$T/.cache/u$i/CACHEDIR.TAG"; done
+n=$(env_run bash -c 'trap "" PIPE; exec "$0" -t -m 1' "$CB" | grep -c 'marked as a cache by CACHEDIR.TAG')
 [ "$n" -eq 15 ] || { echo "FAIL: $n Other-items records, want 15"; fail=1; }
 rm -rf "$T/.cache"
 

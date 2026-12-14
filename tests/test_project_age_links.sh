@@ -24,7 +24,7 @@ setup() {
   stamp "$T/src/old" 202201010000; touch -t 202403031200 "$T/src/old/lib/x.js"
   # nothing beside it: no date (a .venv shows it is one by itself, a node_modules needs a package.json)
   f "$T/src/bare/.venv/pyvenv.cfg" 10; f "$T/src/bare/.venv/a" 500000
-  f "$T/.cache/unknownapp/a" 5000000                # an "Other items" row: no date
+  f "$T/.npm/_logs/a" 5000000                       # a cache row: no date
 }
 cleanup() { rm -rf "$T"; }
 cb() { (cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" "$@" 2>&1); }
@@ -58,26 +58,26 @@ cleanup
 
 # Rows of the last frame, top to bottom: "> " marks the cursor; the date column is skipped.
 frame() { local l=${1##*cacheback  }; printf '%s\n' "$l" | sed -n '3,$p' | grep -o '^..\[.\] .*' |
-  sed -E 's/^(..)\[(.)\] +[^ ]+  \[[a-z]+\] +([0-9]{4}-[0-9]{2}-[0-9]{2} +)?~\/(src\/)?([.a-z0-9-]+).*/\1\2\5/'; }
+  sed -E 's/^(..)\[(.)\] +[^ ]+  +([0-9]{4}-[0-9]{2}-[0-9]{2} +)?~\/(src\/)?([.a-z0-9-]+).*/\1\2\5/'; }
 CASE="s sorts by date, oldest first, undated last; the cursor stays on its item"; setup
 out=$(keys 'y\njsq')
-check eval '[ "$(frame "$out" | tr "\n" ,)" = "   inner,>  old,   linked,   .cache,   bare," ]'
+check eval '[ "$(frame "$out" | tr "\n" ,)" = "   inner,>  old,   linked,   .npm,   bare," ]'
 check eval 'printf "%s\n" "${out##*cacheback  }" | head -1 | grep -q "(2/5)   sorted by date"'
 cleanup
 
 CASE="s again sorts by size"; setup
 out=$(keys 'y\njssq')
-check eval '[ "$(frame "$out" | tr "\n" ,)" = "   .cache,>  old,   inner,   linked,   bare," ]'
+check eval '[ "$(frame "$out" | tr "\n" ,)" = "   .npm,>  old,   inner,   linked,   bare," ]'
 check eval 'printf "%s\n" "${out##*cacheback  }" | head -1 | grep -q "(2/5)   sorted by size"'
 cleanup
 
 CASE="select after sorting deletes that item"; setup
-# s (date order: inner old linked .cache bare; the cursor stays on .cache), j to bare, space
+# s (date order: inner old linked _logs bare; the cursor stays on _logs), j to bare, space
 # selects it, y, y. In size order j would have gone to old.
 out=$(keys 'y\nsj yy\n')
 check eval '[ ! -e "$T/src/bare/.venv" ]'
 check eval '[ -e "$T/src/old/node_modules/a" ] && [ -e "$T/src/inner/node_modules/a" ]'
-check eval '[ -e "$T/src/linked/node_modules/own" ] && [ -e "$T/.cache/unknownapp/a" ]'
+check eval '[ -e "$T/src/linked/node_modules/own" ] && [ -e "$T/.npm/_logs/a" ]'
 check eval '[ -e "$T/store/v3/big" ]'
 cleanup
 
@@ -85,7 +85,7 @@ CASE="a date in the path is not the row's date"; setup
 f "$T/src/2019-12-31-talk/package.json" 10; f "$T/src/2019-12-31-talk/node_modules/a" 100000
 stamp "$T/src/2019-12-31-talk" 202506010000
 out=$(keys 'y\nsq')
-check eval '[ "$(frame "$out" | tr "\n" ,)" = "   inner,   old,   linked,   2019-12-31-talk,>  .cache,   bare," ]'
+check eval '[ "$(frame "$out" | tr "\n" ,)" = "   inner,   old,   linked,   2019-12-31-talk,>  .npm,   bare," ]'
 cleanup
 
 CASE="selected before sorting: the same items are confirmed and deleted"; setup
@@ -101,7 +101,7 @@ cleanup
 CASE="a after sorting selects every row"; setup
 out=$(keys 'y\nsaq')
 check eval 'printf "%s\n" "${out##*cacheback  }" | head -1 | grep -q "^5 selected, .*sorted by date"'
-check eval '[ "$(frame "$out" | tr "\n" ,)" = "  xinner,  xold,  xlinked,> x.cache,  xbare," ]'
+check eval '[ "$(frame "$out" | tr "\n" ,)" = "  xinner,  xold,  xlinked,> x.npm,  xbare," ]'
 cleanup
 
 CASE="nested build outputs, three links, a project at the home dir"; setup

@@ -65,13 +65,13 @@ del() { # home keys hook -> output; hook runs after the prompt shows
 mkdir "$T/perm"; chmod 000 "$T/perm"; perm=1; (cd "$T/perm" 2>/dev/null) && perm=0; chmod 755 "$T/perm"
 if [ $perm -eq 1 ]; then
   CASE="a dir that cannot be entered: named with the raw error, not \"already gone\""
-  H=$T/d1; mk "$H/.cache/locked/inner"
+  H=$T/d1; mk "$H/.cache/locked/inner"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$H/.cache/locked/CACHEDIR.TAG"
   out=$(LC_ALL=C del "$H" 'y\n yy\n' 'chmod 000 "$H/.cache"')
   chmod 755 "$H/.cache"
   check eval 'printf "%s\n" "$out" | grep -q "^    failed: cannot enter ~/.cache: Permission denied$"'
   check eval 'printf "%s\n" "$out" | grep -q "^Done: 0 succeeded, 1 failed or skipped."'
   CASE="files rm could not delete"
-  H=$T/d2; mk "$H/.cache/stuck/ro"; chmod 555 "$H/.cache/stuck/ro"
+  H=$T/d2; mk "$H/.cache/stuck/ro"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$H/.cache/stuck/CACHEDIR.TAG"; chmod 555 "$H/.cache/stuck/ro"
   out=$(del "$H" 'y\n yy\n' ':')
   chmod 755 "$H/.cache/stuck/ro"
   check eval 'printf "%s\n" "$out" | grep -q "^    failed: some files in ~/.cache/stuck could not be deleted (rm said why, above)$"'

@@ -17,20 +17,24 @@ run() { (cd "$T" && HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/u
 recs() { run "$CB" -t "$@" | awk -F'\t' '$2=="project"'; }
 section() { local s=${1#*=== Regenerable build outputs in project trees (top 30) ===}; printf '%s\n' "${s%%===*}"; }
 label() { printf '%s\n' "$1" | awk -F'\t' -v t="$2" '$4==t { print $5 }'; }
+# A real repository: -p offers nothing in one that git cannot read. Without git, nothing in a
+# repository is offered at all, so the cases that need one are skipped.
+GIT=1; command -v git >/dev/null || { GIT=0; echo "SKIP: git not found: the cases with a repository"; }
+repo() { mkdir -p "$1" && GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c init.defaultBranch=main init -q "$1"; }
 
 CASE="a nested build output is dated by its whole project"; setup
 f "$T/src/rn/package.json" 10; f "$T/src/rn/src/App.tsx" 10; f "$T/src/rn/ios/Podfile" 10
 f "$T/src/rn/android/build.gradle" 10
 f "$T/src/rn/node_modules/a" 300000; f "$T/src/rn/ios/Pods/a" 300000; f "$T/src/rn/android/.gradle/a" 300000
 stamp "$T/src/rn" 202301010000; touch -t 202510101010 "$T/src/rn/src/App.tsx"
-f "$T/src/mono/.git/HEAD" 10; f "$T/src/mono/packages/a/package.json" 10; f "$T/src/mono/packages/b/x.ts" 10
+repo "$T/src/mono"; f "$T/src/mono/packages/a/package.json" 10; f "$T/src/mono/packages/b/x.ts" 10
 f "$T/src/mono/packages/a/node_modules/a" 300000
 stamp "$T/src/mono" 202201010000; touch -t 202509090909 "$T/src/mono/packages/b/x.ts"
 r=$(recs -p "$T/src")
 for d in rn/node_modules rn/ios/Pods rn/android/.gradle; do
   check eval 'label "$r" "$T/src/$d" | grep -q "^~/src/$d, modified 2025-10-10 - "'
 done
-check eval 'label "$r" "$T/src/mono/packages/a/node_modules" | grep -q ", modified 2025-09-09 - "'
+[ $GIT -eq 0 ] || check eval 'label "$r" "$T/src/mono/packages/a/node_modules" | grep -q ", modified 2025-09-09 - "'
 cleanup
 
 CASE="folder times, .DS_Store and a removed nested output are no change"; setup
@@ -87,7 +91,7 @@ done
 cleanup
 
 CASE="a missing root is reported and the next root is scanned whole"; setup
-f "$T/src/b/Cargo.toml" 10; f "$T/src/b/target/a" 3000000; f "$T/src/a/package.json" 10; f "$T/src/a/node_modules/a" 2000000
+f "$T/src/b/Cargo.toml" 10; f "$T/src/b/target/a" 3000000; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$T/src/b/target/CACHEDIR.TAG"; f "$T/src/a/package.json" 10; f "$T/src/a/node_modules/a" 2000000
 out=$(section "$(run "$CB" -n -q -m 1 -p "$T/typo" -p "$T/src")")
 check eval 'printf "%s\n" "$out" | grep -q "(not found: $T/typo)"'
 check eval 'printf "%s\n" "$out" | grep -q "~/src/b/target, modified "'
@@ -127,16 +131,17 @@ check eval 'printf "%s\n" "$frame" | grep "a-rather-long" | sed "s/$E\[K//" | gr
 cleanup
 
 CASE="selected before one sort: the confirmation shows those items, sizes and commands"; setup
-f "$T/.cache/unknownapp/a" 5000000; f "$T/.local/share/Trash/files/x" 1300000
+f "$T/.npm/_logs/a" 5000000; f "$T/.local/share/Trash/files/x" 1300000
 f "$T/src/app/package.json" 10; f "$T/src/app/node_modules/a" 2000000
-# Size order: .cache, app, Trash. s (date order: app, then undated by size: .cache, Trash) keeps
-# the cursor on .cache; j to Trash, space selects it (the last row: the cursor stays), k back to
-# .cache, space, y.
+# Size order: _logs, app, then the review rows: Trash. s (date order: app, then undated _logs;
+# Trash stays in review) keeps the cursor on _logs; j to Trash, space selects it (the last row:
+# the cursor stays), k back to _logs, space, y. The confirmation lists Trash apart.
 out=$(printf 'y\nsj k y\nn\nq' | (cd "$T" && CB_ASSUME_TTY=1 HOME=$T CB_OS=linux NO_COLOR=1 TERM=xterm PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -q -m 1 -p "$T/src" 2>&1))
 conf=${out##*About to run (sizes as of the scan):}; conf=${conf%%\[y/N\]*}
 hs() { awk -v k="$1" 'BEGIN{ if (k>=1048576) printf "%.1fG", k/1048576; else if (k>=1024) printf "%.0fM", k/1024; else printf "%dK", k }'; }
-c=$(du -sk "$T/.cache/unknownapp" | cut -f1); t=$(du -sk "$T/.local/share/Trash" | cut -f1)
-want=$(printf '  %7s  %s\n  %7s  %s\n\nDelete 2 item(s), about %s? ' "$(hs "$c")" "rm -rf ~/.cache/unknownapp" \
+c=$(du -sk "$T/.npm/_logs" | cut -f1); t=$(du -sk "$T/.local/share/Trash" | cut -f1)
+want=$(printf '  %7s  %s\n%s\n  %7s  %s\n\nDelete 2 item(s), about %s? ' "$(hs "$c")" "rm -rf ~/.npm/_logs" \
+  "Review items (not caches: what they hold is gone for good):" \
   "$(hs "$t")" "find ~/.local/share/Trash -mindepth 1 -delete" "$(hs $((c + t)))")
 check eval '[ "$(printf "%s" "$conf" | sed "1d")" = "$want" ]'
 cleanup
@@ -160,9 +165,9 @@ check eval 'recs -p "$T/src" | cut -f4 | grep -qx "$T/src/real/node_modules"'
 cleanup
 
 CASE="-p ~ with a dotfiles repository in ~ still dates projects"; setup
-f "$T/.git/HEAD" 10; f "$T/package.json" 10
+repo "$T"; f "$T/package.json" 10
 f "$T/src/a/package.json" 10; f "$T/src/a/node_modules/x" 300000; stamp "$T/src/a" 202401010000
-check eval 'label "$(recs -p "$T")" "$T/src/a/node_modules" | grep -q ", modified 2024-01-01 - "'
+[ $GIT -eq 0 ] || check eval 'label "$(recs -p "$T")" "$T/src/a/node_modules" | grep -q ", modified 2024-01-01 - "'
 cleanup
 
 CASE="nothing found: du does not measure the current dir"; setup
@@ -201,7 +206,7 @@ cleanup
 CASE="a root with glob characters above a home named like a build output"; setup
 H2="$T/w[1]*/target/me"; mkdir -p "$H2/src/a/node_modules"; head -c 300000 /dev/urandom > "$H2/src/a/node_modules/a"
 echo '{}' > "$H2/src/a/package.json"
-: > "$T/w[1]*/Cargo.toml"   # the home's target would pass as a build output: it is kept as above ~
+mkdir -p "$T/w[1]*/target"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$T/w[1]*/target/CACHEDIR.TAG"; : > "$T/w[1]*/Cargo.toml"   # the home's target would pass as a build output: it is kept as above ~
 out=$(cd "$H2" && HOME=$H2 CB_OS=linux NO_COLOR=1 PATH=$T/bin:$ND:/usr/bin:/bin "$CB" -n -q -m 1 -p "$T/w[1]*" 2>&1)
 check eval '! section "$out" | grep -qF -- "-> rm -rf $T/w[1]*/target "'
 check eval 'section "$out" | grep -q "~/src/a/node_modules"'

@@ -24,7 +24,7 @@ $ cacheback -p ~/src
 === Known caches (>= 100 MB) ===
     820M  ~/Library/pnpm/store                                    -> pnpm store prune
     750M  ~/Library/Caches                                        -> quit the app, then delete its folder (regenerated)
-    610M  ~/Library/Caches/ms-playwright                          -> rm -rf ~/Library/Caches/ms-playwright (if unused)
+    610M  ~/Library/Caches/ms-playwright                          -> pinned per Playwright version: delete those no project uses
     450M  ~/Library/Developer/Xcode/DerivedData                   -> rm -rf ~/Library/Developer/Xcode/DerivedData
     230M  ~/.npm/_cacache                                         -> npm cache clean --force
     180M  ~/.nvm/versions                                         -> nvm ls; nvm uninstall <version>
@@ -35,18 +35,17 @@ $ cacheback -p ~/src
     260M  ~/src/shop/node_modules, modified 2024-03-03            -> rm -rf ~/src/shop/node_modules  (then npm/pnpm/yarn install)
     120M  ~/src/api/.venv, modified 2025-11-05                    -> rm -rf ~/src/api/.venv  (then uv sync / python -m venv)
 
-7 item(s) can be deleted from here; the others need the commands above.
+6 item(s) can be deleted from here; the others need the commands above.
 Delete some of these now? [y/N] y
 
-cacheback  2 selected, 1.2G   (4/7)   sorted by size
-space select  a all/none  s sort  l tree  y delete  q quit  up/down j/k move
-  [x]    820M  [cache]               ~/Library/pnpm/store - pnpm store: pnpm...
-  [ ]    610M  [cache]               ~/Library/Caches/ms-playwright - Playwr...
-  [x]    450M  [cache]               ~/Library/Developer/Xcode/DerivedData -...
-> [ ]    260M  [project] 2024-03-03  ~/src/shop/node_modules - then npm/pnpm...
-  [ ]    230M  [cache]               ~/.npm/_cacache - npm cache: npm cache ...
-  [ ]    140M  [cache]               ~/Library/Caches/Homebrew - Homebrew cache
-  [ ]    120M  [project] 2025-11-05  ~/src/api/.venv - then uv sync / python...
+cacheback  2 selected, 1.2G   (3/6)   sorted by size
+space select  a all caches  s sort  l tree  y delete  q quit  up/down j/k move
+  [x]    820M              ~/Library/pnpm/store - pnpm store: pnpm...
+  [x]    450M              ~/Library/Developer/Xcode/DerivedData -...
+> [ ]    260M  2024-03-03  ~/src/shop/node_modules - then npm/pnpm...
+  [ ]    230M              ~/.npm/_cacache - npm cache: npm cache ...
+  [ ]    140M              ~/Library/Caches/Homebrew - Homebrew cache
+  [ ]    120M  2025-11-05  ~/src/api/.venv - then uv sync / python...
 ```
 <!-- markdownlint-enable MD013 -->
 
@@ -56,7 +55,7 @@ Nothing is selected at first.
 | --- | --- |
 | `↑` `↓` / `j` `k` | move |
 | `space` | select / unselect |
-| `a` | select all / none |
+| `a` | select all caches and build outputs / none (never the rows under the review heading) |
 | `s` | sort by size, or by date (oldest first) |
 | `l` / `→` | show what the item holds, like dust |
 | `y` | show what will run, then delete after one more `[y/N]` |
@@ -77,8 +76,8 @@ cacheback -q         # skip the "largest dirs" scan (faster)
 | Section | Examples |
 | --- | --- |
 | Known caches | npm, pnpm, pip, uv, Cargo, Go, Gradle, Xcode DerivedData |
-| Other items | unknown dirs in `~/Library/Caches` or `~/.cache` |
-| Docker | stopped containers, images no container uses (oldest first) |
+| Other items | unknown dirs in `~/Library/Caches` or `~/.cache`: listed; offered (as review) only with a `CACHEDIR.TAG` |
+| Docker | stopped containers, images no container uses (oldest first); an image no registry has is listed only |
 | Projects (`-p`) | `node_modules`, `target`, `.next`, `.venv`, with a date |
 | Largest dirs | dot-dirs in `~`, `~/Library`, `~/.local/share`, `~/.config` |
 
@@ -91,10 +90,17 @@ Never offered for deleting:
   own data, wherever it keeps it
 - running containers, images in use, and Docker volumes (they may hold data)
 - with `-p`, anything inside tool dirs such as `~/.nvm` or `~/.cargo`, app
-  bundles (`.app`) and npm's global installs, and a dir that has only the name
-  of a build output (`docs/target` without `Cargo.toml`)
+  bundles (`.app`) and npm's global installs, a dir that has only the name
+  of a build output (`docs/target` without `Cargo.toml`, a `target` that
+  Cargo did not tag), and one that git tracks or that holds a repository or
+  a tool dir
+- browsers pinned per tool version (Playwright, Puppeteer) and
+  `~/.m2/repository`, which can hold what `mvn install` put there
 
-`[review]` rows may still be needed: check them before selecting.
+Review rows are not caches: Trash, logs, a dir that only says it is a
+cache, Docker containers and images. The checklist lists them after the
+caches, under a heading that says what each kind risks, and `a` does not
+select them.
 
 ## For scripts: `-t`
 
@@ -105,10 +111,12 @@ SIZE_KB <TAB> LEVEL <TAB> ACTION <TAB> TARGET <TAB> LABEL
 204800   cache  delete  /home/you/.npm/_logs  ~/.npm/_logs - npm logs
 ```
 
-- `LEVEL`: `cache` is a known cache; `review` means check first (an unknown dir
-  in a cache dir, a Docker item); `project` is a `-p` build output.
+- `LEVEL`: `cache` is a known cache; `review` means not a cache, check first (a
+  dir in a cache dir with a `CACHEDIR.TAG`, Trash, logs, a Docker item);
+  `project` is a `-p` build output.
 - `ACTION`: `delete` deletes `TARGET`; `empty` deletes everything `TARGET`
-  holds, hidden entries too, and keeps it; `run` runs `TARGET` with `bash -c`.
+  holds, hidden entries too, and keeps it; `run` runs `TARGET` with `bash -c`
+  from `/` (in a project, `yarn cache clean` would clean that project's cache).
   Older versions used `rm`, `rmc` and `cmd`.
 - `SIZE_KB` is `0` when unknown or under 1 KB; `LABEL` is for people.
 
