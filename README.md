@@ -3,6 +3,8 @@
 Finds caches you can delete on **macOS** and **Linux / WSL**, and deletes only
 the ones you pick and confirm.
 
+## Install
+
 <!-- markdownlint-disable MD013 -->
 ```sh
 mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/oooooooo/cacheback/main/cacheback \
